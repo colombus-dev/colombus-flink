@@ -65,12 +65,12 @@ services:
       POSTGRES_USER: flinkuser
       POSTGRES_PASS: flinkpass
     volumes:
-      - ./jobs:/opt/jobs
-    command: python /opt/jobs/pyflink_pattern_recognition.py
+      - ./scripts:/opt/scripts
+      - ./init.sql:/opt/init.sql
+      - ../../data/profiles_unified:/opt/data:ro
     depends_on:
-      - jobmanager
-      - taskmanager
-      - postgres
+      postgres:
+        condition: service_healthy
 
 volumes:
   postgres_data:
