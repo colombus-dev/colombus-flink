@@ -38,11 +38,5 @@ docker compose exec pyflink python query.py --pattern "A{2,3} B" --define "A=Dat
 # 0 to m
 docker compose exec pyflink python query.py --pattern "A{,3} B" --define "A=Data Preparation,B=Data Modeling"
 
-# matches as few B as possible instead of as many
-docker compose exec pyflink python query.py --pattern "A B+? C" --define "A=Data Modeling,B=Model Evaluation,C=Model Deployment"
-
-# reluctant zero or more
-docker compose exec pyflink python query.py --pattern "A B*? C" --define "A=Data Modeling,B=Model Evaluation,C=Model Deployment"
-
 # NOT SUPPORTED : groups (A B)+, alternation (A | B), PERMUTE, anchors ^ $
 ```
