@@ -1,6 +1,5 @@
 services:
 
-  # ── Postgres ────────────────────────────────────────────────────────────────
   postgres:
     image: postgres:16-alpine
     container_name: postgres
@@ -12,52 +11,17 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./init.sql:/docker-entrypoint-initdb.d/init.sql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U flinkuser -d flinkdb"]
       interval: 5s
       retries: 10
 
-  # ── Flink JobManager ────────────────────────────────────────────────────────
-  # Uses custom image so JDBC jars land in /opt/flink/lib (scanned by Flink)
-  jobmanager:
-    build:
-      context: .
-      dockerfile: Dockerfile.pyflink
-    container_name: flink-jobmanager
-    command: jobmanager
-    environment:
-      FLINK_PROPERTIES: |
-        jobmanager.rpc.address: jobmanager
-        rest.port: 8081
-        parallelism.default: 1
-    ports:
-      - "8081:8081"
-    depends_on:
-      postgres:
-        condition: service_healthy
-
-  # ── Flink TaskManager ───────────────────────────────────────────────────────
-  # Same image — needs the same jars to execute tasks
-  taskmanager:
-    build:
-      context: .
-      dockerfile: Dockerfile.pyflink
-    container_name: flink-taskmanager
-    command: taskmanager
-    environment:
-      FLINK_PROPERTIES: |
-        jobmanager.rpc.address: jobmanager
-        taskmanager.numberOfTaskSlots: 4
-    depends_on:
-      - jobmanager
-
-  # ── PyFlink job runner ──────────────────────────────────────────────────────
   pyflink:
     build:
       context: .
       dockerfile: Dockerfile.pyflink
     container_name: pyflink-runner
+    command: ["sleep", "infinity"]
     environment:
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
@@ -66,8 +30,8 @@ services:
       POSTGRES_PASS: flinkpass
     volumes:
       - ./scripts:/opt/scripts
-      - ./init.sql:/opt/init.sql
-      - ../../data/profiles_unified:/opt/data:ro
+      - ../../data/notebooks:/opt/data:ro
+      - ../../data/notebooks.manifest.json:/opt/data.manifest.json:ro
     depends_on:
       postgres:
         condition: service_healthy
