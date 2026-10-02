@@ -51,7 +51,7 @@ def build_sql(clause: str) -> str:
 FROM step_events
 MATCH_RECOGNIZE (
     PARTITION BY profile_id
-    ORDER BY `position`
+    ORDER BY event_time, `position`
     {clause}
 ) AS M"""
 
@@ -71,7 +71,9 @@ def create_table_env() -> TableEnvironment:
         CREATE TABLE step_events (
             profile_id STRING,
             `position` INT,
-            name STRING
+            name STRING,
+            event_time TIMESTAMP(3),
+            WATERMARK FOR event_time AS event_time - INTERVAL '5' SECOND
         ) WITH (
             'connector' = 'jdbc',
             'url' = '{jdbc_url()}',
@@ -96,9 +98,10 @@ def timing_stats(samples_ms: list[float]) -> dict:
     }
 
 
-def run(t_env: TableEnvironment, clause: str, repeat: int) -> dict:
+def run(t_env: TableEnvironment, clause: str, repeat: int, quiet: bool = False) -> dict:
     query = build_sql(clause)
-    print(f"query:\n{query}\n")
+    if not quiet:
+        print(f"query:\n{query}\n")
 
     timings_ms = []
     match_occurrences = 0
@@ -142,7 +145,7 @@ def build_test_battery(needles: dict[str, list[str]]) -> list[tuple[str, list[st
     return battery
 
 
-def run_test_mode(t_env: TableEnvironment, repeat: int) -> None:
+def run_test_mode(t_env: TableEnvironment, repeat: int, quiet: bool = False) -> None:
     manifest = json.loads(MANIFEST_PATH.read_text())
     profiles = manifest["notebooks"]
 
@@ -153,7 +156,7 @@ def run_test_mode(t_env: TableEnvironment, repeat: int) -> None:
             for profile_name, profile in profiles.items()
             if sequence_matches(profile["steps"], terms)
         )
-        result = run(t_env, flat_clause(terms), repeat)
+        result = run(t_env, flat_clause(terms), repeat, quiet=quiet)
         actual = sorted(result["matches"])
         correct = actual == expected
         all_correct = all_correct and correct
@@ -181,6 +184,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--test", action="store_true")
+    parser.add_argument("--quiet", action="store_true")
     return parser.parse_args(argv)
 
 
@@ -189,14 +193,14 @@ def main(argv: list[str] | None = None) -> None:
     t_env = create_table_env()
 
     if args.test:
-        run_test_mode(t_env, args.repeat)
+        run_test_mode(t_env, args.repeat, quiet=args.quiet)
         return
 
     if not args.pattern or not args.define:
         raise SystemExit("pass --pattern and --define, or --test")
 
     clause = clause_from_pairs(args.pattern, parse_define(args.define))
-    result = run(t_env, clause, args.repeat)
+    result = run(t_env, clause, args.repeat, quiet=args.quiet)
     print(json.dumps(result, indent=2, default=str))
 
 
