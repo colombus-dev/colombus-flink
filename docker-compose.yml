@@ -30,7 +30,7 @@ services:
       POSTGRES_PASS: flinkpass
       #JAVA_TOOL_OPTIONS: >-
       #  -XX:+FlightRecorder
-      #  -XX:StartFlightRecording=filename=/opt/scripts/profiles/profile-%p.jfr,dumponexit=true,settings=profile
+      #  -XX:StartFlightRecording=filename=/opt/scripts/flight-recorder-profile.jfr,dumponexit=true,settings=profile
     volumes:
       - ./scripts:/opt/scripts
       - ../../data/notebooks:/opt/data:ro
