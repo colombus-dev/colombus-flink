@@ -12,9 +12,9 @@ RUN apt-get update && apt-get install -y python3 python3-pip && \
 RUN pip3 install apache-flink==1.19.0 "psycopg[binary]>=3.2.10"
 
 # Download Flink JDBC connector + Postgres driver into lib
-RUN curl -fSL https://repo1.maven.org/maven2/org/apache/flink/flink-connector-jdbc/3.2.0-1.19/flink-connector-jdbc-3.2.0-1.19.jar \
+RUN curl -fSL https://repo1.maven.org/maven2/org/apache/flink/flink-connector-jdbc/3.3.0-1.19/flink-connector-jdbc-3.3.0-1.19.jar \
          -o /opt/flink/lib/flink-connector-jdbc.jar && \
-    curl -fSL https://jdbc.postgresql.org/download/postgresql-42.7.3.jar \
+    curl -fSL https://jdbc.postgresql.org/download/postgresql-42.7.9.jar \
          -o /opt/flink/lib/postgresql-jdbc.jar
 
 WORKDIR /opt/scripts
