@@ -28,6 +28,9 @@ services:
       POSTGRES_DB:   flinkdb
       POSTGRES_USER: flinkuser
       POSTGRES_PASS: flinkpass
+      #JAVA_TOOL_OPTIONS: >-
+      #  -XX:+FlightRecorder
+      #  -XX:StartFlightRecording=filename=/opt/scripts/profiles/profile-%p.jfr,dumponexit=true,settings=profile
     volumes:
       - ./scripts:/opt/scripts
       - ../../data/notebooks:/opt/data:ro
