@@ -36,9 +36,12 @@ def clause_from_pairs(pattern: str, pairs: list[tuple[str, str]]) -> str:
             define_lines.append(f"{var} AS {var}.name = '{value}'")
 
     first_var = pairs[0][0]
+    last_var = pairs[-1][0]
     return (
         "MEASURES\n"
-        f"    FIRST({first_var}.profile_id) AS matched_profile_id\n"
+        f"    FIRST({first_var}.profile_id) AS matched_profile_id,\n"
+        f"    FIRST({first_var}.`position`) AS match_start,\n"
+        f"    LAST({last_var}.`position`) AS match_end\n"
         "ONE ROW PER MATCH\n"
         "AFTER MATCH SKIP PAST LAST ROW\n"
         f"PATTERN ({pattern})\n"
@@ -79,7 +82,8 @@ def create_table_env() -> TableEnvironment:
             'url' = '{jdbc_url()}',
             'table-name' = 'step',
             'username' = '{os.environ["POSTGRES_USER"]}',
-            'password' = '{os.environ["POSTGRES_PASS"]}'
+            'password' = '{os.environ["POSTGRES_PASS"]}',
+            'scan.fetch-size' = '10000'
         )
     """)
     return t_env
@@ -105,14 +109,23 @@ def run(t_env: TableEnvironment, clause: str, repeat: int, quiet: bool = False) 
 
     timings_ms = []
     match_occurrences = 0
-    matches: list[str] = []
+    matches: list[dict] = []
     for i in range(repeat):
         start = time.perf_counter()
-        rows = list(t_env.sql_query(query).execute().collect())
+        df = t_env.sql_query(query).to_pandas()
         timings_ms.append((time.perf_counter() - start) * 1000)
+
         if i == 0:
-            match_occurrences = len(rows)
-            matches = sorted({row[0] for row in rows})
+            grouped: dict[str, list] = {}
+            for r in df.to_dict("records"):
+                grouped.setdefault(r["matched_profile_id"], []).append(
+                    {"match_start": r["match_start"], "match_end": r["match_end"]}
+                )
+            matches = [
+                {"profile_name": name, "occurrences": occurrences}
+                for name, occurrences in grouped.items()
+            ]
+            match_occurrences = sum(len(m["occurrences"]) for m in matches)
 
     return {
         "approach": "flink match_recognize",
@@ -157,7 +170,7 @@ def run_test_mode(t_env: TableEnvironment, repeat: int, quiet: bool = False) -> 
             if sequence_matches(profile["steps"], terms)
         )
         result = run(t_env, flat_clause(terms), repeat, quiet=quiet)
-        actual = sorted(result["matches"])
+        actual = sorted(m["profile_name"] for m in result["matches"])
         correct = actual == expected
         all_correct = all_correct and correct
 
