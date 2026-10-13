@@ -1,20 +1,36 @@
 # Dockerfile.pyflink
 # Flink base + Python + pyflink + postgres JDBC driver
 
-FROM flink:1.19-scala_2.12
+FROM flink:2.2.1-java17
+
+USER root
 
 # Install Python
-RUN apt-get update && apt-get install -y python3 python3-pip && \
-    ln -s /usr/bin/python3 /usr/bin/python && \
+RUN apt-get update && apt-get install -y python3 python3-pip python3-venv zip && \
     rm -rf /var/lib/apt/lists/*
 
-# Install PyFlink (must match Flink image version)
-RUN pip3 install apache-flink==1.19.0 "psycopg[binary]>=3.2.10"
+RUN python3 -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
 
-# Download Flink JDBC connector + Postgres driver into lib
-RUN curl -fSL https://repo1.maven.org/maven2/org/apache/flink/flink-connector-jdbc/3.3.0-1.19/flink-connector-jdbc-3.3.0-1.19.jar \
-         -o /opt/flink/lib/flink-connector-jdbc.jar && \
+# Install PyFlink (must match Flink image version)
+RUN pip install apache-flink==2.2.1 "psycopg[binary]>=3.2.10"
+
+# Download Flink JDBC connector (core + postgres dialect) + Postgres driver into lib
+RUN curl -fSL https://repo1.maven.org/maven2/org/apache/flink/flink-connector-jdbc-core/4.1.0-2.2/flink-connector-jdbc-core-4.1.0-2.2.jar \
+         -o /opt/flink/lib/flink-connector-jdbc-core.jar && \
+    curl -fSL https://repo1.maven.org/maven2/org/apache/flink/flink-connector-jdbc-postgres/4.1.0-2.2/flink-connector-jdbc-postgres-4.1.0-2.2.jar \
+         -o /opt/flink/lib/flink-connector-jdbc-postgres.jar && \
     curl -fSL https://jdbc.postgresql.org/download/postgresql-42.7.9.jar \
-         -o /opt/flink/lib/postgresql-jdbc.jar
+         -o /opt/flink/lib/postgresql-jdbc.jar && \
+    curl -fSL https://repo1.maven.org/maven2/io/openlineage/openlineage-sql-java/1.32.0/openlineage-sql-java-1.32.0.jar \
+         -o /opt/flink/lib/openlineage-sql-java.jar && \
+    zip -d /opt/flink/lib/flink-connector-jdbc-postgres.jar \
+        "META-INF/services/org.apache.flink.connector.jdbc.lineage.JdbcLocationExtractorFactory" && \
+    chown flink:flink /opt/flink/lib/flink-connector-jdbc-core.jar \
+                       /opt/flink/lib/flink-connector-jdbc-postgres.jar \
+                       /opt/flink/lib/postgresql-jdbc.jar \
+                       /opt/flink/lib/openlineage-sql-java.jar
 
 WORKDIR /opt/scripts
+
+USER flink

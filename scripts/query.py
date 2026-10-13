@@ -6,9 +6,19 @@ import pathlib
 import statistics
 import time
 
+from py4j.protocol import Py4JJavaError
 from pyflink.table import EnvironmentSettings, TableEnvironment
 
 MANIFEST_PATH = pathlib.Path("/opt/data.manifest.json")
+
+TIMED_OUT_TIMING = {
+    "count": -1,
+    "min_ms": -1,
+    "mean_ms": -1,
+    "median_ms": -1,
+    "p95_ms": -1,
+    "max_ms": -1,
+}
 
 
 def _is_wildcard_term(term: str) -> bool:
@@ -112,7 +122,16 @@ def run(t_env: TableEnvironment, clause: str, repeat: int, quiet: bool = False) 
     matches: list[dict] = []
     for i in range(repeat):
         start = time.perf_counter()
-        df = t_env.sql_query(query).to_pandas()
+        try:
+            df = t_env.sql_query(query).to_pandas()
+        except Py4JJavaError:
+            return {
+                "approach": "flink match_recognize",
+                "matches": [],
+                "match_occurrences": -1,
+                "timing_ms": TIMED_OUT_TIMING,
+                "timed_out": True,
+            }
         timings_ms.append((time.perf_counter() - start) * 1000)
 
         if i == 0:
