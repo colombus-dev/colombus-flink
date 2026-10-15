@@ -79,7 +79,7 @@ def jdbc_url() -> str:
 def create_table_env() -> TableEnvironment:
     env_settings = EnvironmentSettings.in_batch_mode()
     t_env = TableEnvironment.create(env_settings)
-    t_env.get_config().set("parallelism.default", "1")
+    t_env.get_config().set("table.exec.resource.default-parallelism", "-1")
     t_env.execute_sql(f"""
         CREATE TABLE step_events (
             profile_id STRING,
