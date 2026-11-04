@@ -6,9 +6,11 @@ import pathlib
 import statistics
 import time
 
+import psycopg
 from py4j.protocol import Py4JJavaError
 from pyflink.table import EnvironmentSettings, TableEnvironment
 
+PROJECT_NAME = "scale-test"
 MANIFEST_PATH = pathlib.Path("/opt/data.manifest.json")
 
 TIMED_OUT_TIMING = {
@@ -59,14 +61,45 @@ def clause_from_pairs(pattern: str, pairs: list[tuple[str, str]]) -> str:
     )
 
 
-def build_sql(clause: str) -> str:
+def build_sql(clause: str, profile_ids: list[str]) -> str:
+    ids = ", ".join(f"'{profile_id}'" for profile_id in profile_ids)
     return f"""SELECT *
 FROM step_events
+WHERE profile_id IN ({ids})
 MATCH_RECOGNIZE (
     PARTITION BY profile_id
     ORDER BY event_time, `position`
     {clause}
 ) AS M"""
+
+
+def dsn() -> str:
+    host = os.environ["POSTGRES_HOST"]
+    port = os.environ["POSTGRES_PORT"]
+    db = os.environ["POSTGRES_DB"]
+    user = os.environ["POSTGRES_USER"]
+    password = os.environ["POSTGRES_PASS"]
+    return f"postgresql://{user}:{password}@{host}:{port}/{db}"
+
+
+def resolve_project_id(project_name: str) -> str:
+    with psycopg.connect(dsn()) as conn, conn.cursor() as cur:
+        cur.execute("SELECT id::text FROM project WHERE name = %s", (project_name,))
+        row = cur.fetchone()
+        if row is None:
+            raise SystemExit(
+                f"Project '{project_name}' not found, run "
+                "scripts/benchmark/seed.py in colombus first"
+            )
+        return row[0]
+
+
+def resolve_profiles(project_id: str) -> dict[str, str]:
+    with psycopg.connect(dsn()) as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT id::text, name FROM profile WHERE project_id = %s", (project_id,)
+        )
+        return dict(cur.fetchall())
 
 
 def jdbc_url() -> str:
@@ -85,7 +118,7 @@ def create_table_env() -> TableEnvironment:
             profile_id STRING,
             `position` INT,
             name STRING,
-            event_time TIMESTAMP(3),
+            event_time AS TIMESTAMP '1970-01-01 00:00:00' + `position` * INTERVAL '1' SECOND,
             WATERMARK FOR event_time AS event_time - INTERVAL '5' SECOND
         ) WITH (
             'connector' = 'jdbc',
@@ -112,8 +145,14 @@ def timing_stats(samples_ms: list[float]) -> dict:
     }
 
 
-def run(t_env: TableEnvironment, clause: str, repeat: int, quiet: bool = False) -> dict:
-    query = build_sql(clause)
+def run(
+    t_env: TableEnvironment,
+    clause: str,
+    repeat: int,
+    profiles: dict[str, str],
+    quiet: bool = False,
+) -> dict:
+    query = build_sql(clause, list(profiles.keys()))
     if not quiet:
         print(f"query:\n{query}\n")
 
@@ -137,7 +176,8 @@ def run(t_env: TableEnvironment, clause: str, repeat: int, quiet: bool = False) 
         if i == 0:
             grouped: dict[str, list] = {}
             for r in df.to_dict("records"):
-                grouped.setdefault(r["matched_profile_id"], []).append(
+                profile_name = profiles[r["matched_profile_id"]]
+                grouped.setdefault(profile_name, []).append(
                     {"match_start": r["match_start"], "match_end": r["match_end"]}
                 )
             matches = [
@@ -179,16 +219,17 @@ def build_test_battery(needles: dict[str, list[str]]) -> list[tuple[str, list[st
 
 def run_test_mode(t_env: TableEnvironment, repeat: int, quiet: bool = False) -> None:
     manifest = json.loads(MANIFEST_PATH.read_text())
-    profiles = manifest["notebooks"]
+    notebooks = manifest["notebooks"]
+    profiles = resolve_profiles(resolve_project_id(PROJECT_NAME))
 
     all_correct = True
     for name, terms in build_test_battery(manifest["needles"]):
         expected = sorted(
             profile_name
-            for profile_name, profile in profiles.items()
+            for profile_name, profile in notebooks.items()
             if sequence_matches(profile["steps"], terms)
         )
-        result = run(t_env, flat_clause(terms), repeat, quiet=quiet)
+        result = run(t_env, flat_clause(terms), repeat, profiles, quiet=quiet)
         actual = sorted(m["profile_name"] for m in result["matches"])
         correct = actual == expected
         all_correct = all_correct and correct
@@ -214,6 +255,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--define",
         help="Comma-separated VAR=value pairs naming the variables used in --pattern.",
     )
+    parser.add_argument("--project-id", default=None)
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--test", action="store_true")
     parser.add_argument("--quiet", action="store_true")
@@ -231,8 +273,10 @@ def main(argv: list[str] | None = None) -> None:
     if not args.pattern or not args.define:
         raise SystemExit("pass --pattern and --define, or --test")
 
+    project_id = args.project_id or resolve_project_id(PROJECT_NAME)
+    profiles = resolve_profiles(project_id)
     clause = clause_from_pairs(args.pattern, parse_define(args.define))
-    result = run(t_env, clause, args.repeat, quiet=args.quiet)
+    result = run(t_env, clause, args.repeat, profiles, quiet=args.quiet)
     print(json.dumps(result, indent=2, default=str))
 
 

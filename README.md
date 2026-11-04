@@ -1,42 +1,22 @@
-# Flink sequence matching benchmarks
+# Flink sequence matching benchmark
 
-## Scripts:
+Runs MATCH_RECOGNIZE pattern queries against the shared colombus_postgresql
+`step` table, as the read-only `flink` role.
 
-- seed.py: loads notebooks into pg
-- query.py: runs a search query or runs a test battery
-
+Seed data from colombus first (not from here):
 ```
-docker compose up -d --build pyflink
-docker compose exec pyflink python seed.py --truncate
-docker compose exec pyflink python query.py --test
+cd submodules/colombus && uv run python scripts/benchmark/seed.py --reset
 ```
 
-## Pattern examples:
-
-Here's a list of examples supported. Note that patterns can't end on a quantifier,
-so each one below is followed by a trailing step.
+## Usage
 
 ```
-# zero or more
-docker compose exec pyflink python query.py --pattern "A* B" --define "A=Data Preparation,B=Data Modeling"
-
-# one or more
-docker compose exec pyflink python query.py --pattern "A+ B" --define "A=Data Preparation,B=Data Modeling"
-
-# optional (zero or one)
-docker compose exec pyflink python query.py --pattern "A? B" --define "A=Data Preparation,B=Data Modeling"
-
-# exactly n
-docker compose exec pyflink python query.py --pattern "A{3} B" --define "A=Data Preparation,B=Data Modeling"
-
-# n or more
-docker compose exec pyflink python query.py --pattern "A{2,} B" --define "A=Data Preparation,B=Data Modeling"
-
-# n to m
-docker compose exec pyflink python query.py --pattern "A{2,3} B" --define "A=Data Preparation,B=Data Modeling"
-
-# 0 to m
-docker compose exec pyflink python query.py --pattern "A{,3} B" --define "A=Data Preparation,B=Data Modeling"
-
-# NOT SUPPORTED : groups (A B)+, alternation (A | B), PERMUTE, anchors ^ $
+docker compose -f docker-compose.dev.yml up -d --build pyflink
+docker compose -f docker-compose.dev.yml exec pyflink python query.py --test
+docker compose -f docker-compose.dev.yml exec pyflink python query.py --pattern "A* B" --define "A=Data Preparation,B=Data Modeling"
 ```
+
+`--test` runs the correctness/timing battery against
+data/notebooks.manifest.json. `--pattern`/`--define` runs one ad-hoc query.
+
+Pattern syntax and limitations: https://nightlies.apache.org/flink/flink-docs-stable/docs/dev/table/sql/queries/match_recognize/
