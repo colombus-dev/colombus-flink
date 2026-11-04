@@ -63,14 +63,13 @@ def clause_from_pairs(pattern: str, pairs: list[tuple[str, str]]) -> str:
 
 def build_sql(clause: str, profile_ids: list[str]) -> str:
     ids = ", ".join(f"'{profile_id}'" for profile_id in profile_ids)
-    return f"""SELECT *
-FROM step_events
-WHERE profile_id IN ({ids})
+    return f"""SELECT * FROM step_events
 MATCH_RECOGNIZE (
     PARTITION BY profile_id
     ORDER BY event_time, `position`
     {clause}
-) AS M"""
+) AS M
+WHERE matched_profile_id IN ({ids})"""
 
 
 def dsn() -> str:
