@@ -52,6 +52,7 @@ def clause_from_pairs(pattern: str, pairs: list[tuple[str, str]]) -> str:
     return (
         "MEASURES\n"
         f"    FIRST({first_var}.profile_id) AS matched_profile_id,\n"
+        f"    FIRST({first_var}.project_id) AS matched_project_id,\n"
         f"    FIRST({first_var}.`position`) AS match_start,\n"
         f"    LAST({last_var}.`position`) AS match_end\n"
         "ONE ROW PER MATCH\n"
@@ -61,15 +62,14 @@ def clause_from_pairs(pattern: str, pairs: list[tuple[str, str]]) -> str:
     )
 
 
-def build_sql(clause: str, profile_ids: list[str]) -> str:
-    ids = ", ".join(f"'{profile_id}'" for profile_id in profile_ids)
+def build_sql(clause: str, project_id: str) -> str:
     return f"""SELECT * FROM step_events
 MATCH_RECOGNIZE (
     PARTITION BY profile_id
     ORDER BY event_time, `position`
     {clause}
 ) AS M
-WHERE matched_profile_id IN ({ids})"""
+WHERE matched_project_id = '{project_id}'"""
 
 
 def dsn() -> str:
@@ -111,10 +111,11 @@ def jdbc_url() -> str:
 def create_table_env() -> TableEnvironment:
     env_settings = EnvironmentSettings.in_batch_mode()
     t_env = TableEnvironment.create(env_settings)
-    t_env.get_config().set("table.exec.resource.default-parallelism", "-1")
+    t_env.get_config().set("table.exec.resource.default-parallelism", "1")
     t_env.execute_sql(f"""
         CREATE TABLE step_events (
             profile_id STRING,
+            project_id STRING,
             `position` INT,
             name STRING,
             event_time AS TIMESTAMP '1970-01-01 00:00:00' + `position` * INTERVAL '1' SECOND,
@@ -122,7 +123,7 @@ def create_table_env() -> TableEnvironment:
         ) WITH (
             'connector' = 'jdbc',
             'url' = '{jdbc_url()}',
-            'table-name' = 'step',
+            'table-name' = 'flink_step_with_project',
             'username' = '{os.environ["POSTGRES_USER"]}',
             'password' = '{os.environ["POSTGRES_PASS"]}',
             'scan.fetch-size' = '10000'
@@ -148,10 +149,11 @@ def run(
     t_env: TableEnvironment,
     clause: str,
     repeat: int,
+    project_id: str,
     profiles: dict[str, str],
     quiet: bool = False,
 ) -> dict:
-    query = build_sql(clause, list(profiles.keys()))
+    query = build_sql(clause, project_id)
     if not quiet:
         print(f"query:\n{query}\n")
 
@@ -216,10 +218,12 @@ def build_test_battery(needles: dict[str, list[str]]) -> list[tuple[str, list[st
     return battery
 
 
-def run_test_mode(t_env: TableEnvironment, repeat: int, quiet: bool = False) -> None:
+def run_test_mode(repeat: int, quiet: bool = False) -> None:
     manifest = json.loads(MANIFEST_PATH.read_text())
     notebooks = manifest["notebooks"]
-    profiles = resolve_profiles(resolve_project_id(PROJECT_NAME))
+    project_id = resolve_project_id(PROJECT_NAME)
+    profiles = resolve_profiles(project_id)
+    t_env = create_table_env()
 
     all_correct = True
     for name, terms in build_test_battery(manifest["needles"]):
@@ -228,7 +232,7 @@ def run_test_mode(t_env: TableEnvironment, repeat: int, quiet: bool = False) -> 
             for profile_name, profile in notebooks.items()
             if sequence_matches(profile["steps"], terms)
         )
-        result = run(t_env, flat_clause(terms), repeat, profiles, quiet=quiet)
+        result = run(t_env, flat_clause(terms), repeat, project_id, profiles, quiet=quiet)
         actual = sorted(m["profile_name"] for m in result["matches"])
         correct = actual == expected
         all_correct = all_correct and correct
@@ -263,10 +267,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
-    t_env = create_table_env()
 
     if args.test:
-        run_test_mode(t_env, args.repeat, quiet=args.quiet)
+        run_test_mode(args.repeat, quiet=args.quiet)
         return
 
     if not args.pattern or not args.define:
@@ -274,8 +277,9 @@ def main(argv: list[str] | None = None) -> None:
 
     project_id = args.project_id or resolve_project_id(PROJECT_NAME)
     profiles = resolve_profiles(project_id)
+    t_env = create_table_env()
     clause = clause_from_pairs(args.pattern, parse_define(args.define))
-    result = run(t_env, clause, args.repeat, profiles, quiet=args.quiet)
+    result = run(t_env, clause, args.repeat, project_id, profiles, quiet=args.quiet)
     print(json.dumps(result, indent=2, default=str))
 
 
