@@ -4,8 +4,9 @@ import json
 import pathlib
 import statistics
 
-import flink_engine
 from pyflink.table import TableEnvironment
+
+import api.flink_engine
 
 PROJECT_NAME = "scale-test"
 MANIFEST_PATH = pathlib.Path("/opt/data.manifest.json")
@@ -40,11 +41,12 @@ def clause_from_pairs(pattern: str, pairs: list[tuple[str, str]]) -> str:
     define_lines = []
     for var, value in pairs:
         if _is_wildcard_term(value):
-            define_lines.append(f"{var} AS {var}.name LIKE '{_glob_to_sql_like(value)}'")
+            like_value = api.flink_engine.sql_literal(_glob_to_sql_like(value))
+            define_lines.append(f"{var} AS {var}.name LIKE {like_value}")
         else:
-            define_lines.append(f"{var} AS {var}.name = '{value}'")
+            define_lines.append(f"{var} AS {var}.name = {api.flink_engine.sql_literal(value)}")
 
-    return flink_engine.build_clause(pattern, define_lines, pairs[0][0], pairs[-1][0])
+    return api.flink_engine.build_clause(pattern, define_lines, pairs[0][0], pairs[-1][0])
 
 
 def flat_clause(terms: list[str]) -> str:
@@ -75,12 +77,12 @@ def run_repeated(
     quiet: bool = False,
 ) -> dict:
     if not quiet:
-        print(f"query:\n{flink_engine.build_sql(clause, project_id)}\n")
+        print(f"query:\n{api.flink_engine.build_sql(clause, project_id)}\n")
 
     timings_ms = []
     result = {"matches": [], "match_occurrences": 0}
     for _ in range(repeat):
-        result = flink_engine.run(t_env, clause, project_id, profiles)
+        result = api.flink_engine.run(t_env, clause, project_id, profiles)
         if result.get("timed_out"):
             return {
                 "approach": "flink match_recognize",
@@ -119,9 +121,9 @@ def build_test_battery(needles: dict[str, list[str]]) -> list[tuple[str, list[st
 def run_test_mode(repeat: int, quiet: bool = False) -> None:
     manifest = json.loads(MANIFEST_PATH.read_text())
     notebooks = manifest["notebooks"]
-    project_id = flink_engine.resolve_project_id(PROJECT_NAME)
-    profiles = flink_engine.resolve_profiles(project_id)
-    t_env = flink_engine.create_table_env()
+    project_id = api.flink_engine.resolve_project_id(PROJECT_NAME)
+    profiles = api.flink_engine.resolve_profiles(project_id)
+    t_env = api.flink_engine.create_table_env()
 
     all_correct = True
     for name, terms in build_test_battery(manifest["needles"]):
@@ -175,9 +177,13 @@ def main(argv: list[str] | None = None) -> None:
     if not args.pattern or not args.define:
         raise SystemExit("pass --pattern and --define, or --test")
 
-    project_id = args.project_id or flink_engine.resolve_project_id(PROJECT_NAME)
-    profiles = flink_engine.resolve_profiles(project_id)
-    t_env = flink_engine.create_table_env()
+    project_id = (
+        args.project_id
+        if args.project_id is not None
+        else api.flink_engine.resolve_project_id(PROJECT_NAME)
+    )
+    profiles = api.flink_engine.resolve_profiles(project_id)
+    t_env = api.flink_engine.create_table_env()
     clause = clause_from_pairs(args.pattern, parse_define(args.define))
     result = run_repeated(t_env, clause, args.repeat, project_id, profiles, quiet=args.quiet)
     print(json.dumps(result, indent=2, default=str))

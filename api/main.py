@@ -1,12 +1,11 @@
-#!/usr/bin/env -S uv run python
 from contextlib import asynccontextmanager
 from typing import Literal
 
-import flink_engine
-import uvicorn
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from pyflink.table import TableEnvironment
+
+import api.flink_engine
 
 t_env: TableEnvironment | None = None
 
@@ -14,7 +13,7 @@ t_env: TableEnvironment | None = None
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global t_env
-    t_env = flink_engine.create_table_env()
+    t_env = api.flink_engine.create_table_env()
     yield
 
 
@@ -49,7 +48,7 @@ class ExecuteRequest(BaseModel):
 
 def meta_instruction_condition(var: str, mi: PatternMetaInstruction) -> str:
     checks = [
-        f"'{value}' = ANY({var}.`{field}`)"
+        f"{api.flink_engine.sql_literal(value)} = ANY({var}.`{field}`)"
         for field, value in mi.model_dump(exclude_none=True).items()
     ]
     if not checks:
@@ -70,27 +69,39 @@ def clause_from_groups(groups: list[PatternGroup]) -> str:
             raise ValueError("startsWith is only valid on the first group")
         if group.metaCharacters.endsWith and i != len(groups) - 1:
             raise ValueError("endsWith is only valid on the last group")
-
-        if not group.steps:
-            pattern_tokens.append(f"{var}*?")
-            define_lines.append(f"{var} AS TRUE")
-            continue
+        if (group.metaCharacters.startsWith or group.metaCharacters.endsWith) and group.multiplicity == "*":
+            raise ValueError("startsWith/endsWith cannot be combined with multiplicity '*'")
 
         suffix = "" if group.multiplicity == "1" else group.multiplicity
+        if not group.steps and suffix:
+            suffix += "?"
         pattern_tokens.append(f"{var}{suffix}")
-        condition = " OR ".join(f"{var}.name = '{step}'" for step in group.steps)
-        if group.metaCharacters.negate:
-            condition = f"NOT ({condition})"
-        for mi in group.metaInstructions or []:
-            condition = f"({condition}) AND ({meta_instruction_condition(var, mi)})"
+
+        if not group.steps:
+            condition = "TRUE"
+        else:
+            condition = " OR ".join(
+                f"{var}.name = {api.flink_engine.sql_literal(step)}" for step in group.steps
+            )
+            if group.metaCharacters.negate:
+                condition = f"NOT ({condition})"
+
+        extra_conditions = [
+            meta_instruction_condition(var, mi)
+            for mi in (group.metaInstructions if group.metaInstructions is not None else [])
+        ]
         if group.metaCharacters.startsWith:
-            condition = f"({condition}) AND {var}.`position` = 0"
+            extra_conditions.append(f"{var}.`position` = 0")
         if group.metaCharacters.endsWith:
-            condition = f"({condition}) AND {var}.`position` = {var}.max_position"
-        define_lines.append(f"{var} AS {condition}")
+            extra_conditions.append(f"{var}.`position` = {var}.max_position")
+
+        define_lines.append(
+            " AND ".join([f"({condition})"] + [f"({c})" for c in extra_conditions])
+        )
+        define_lines[-1] = f"{var} AS {define_lines[-1]}"
 
     pattern = " ".join(pattern_tokens)
-    return flink_engine.build_clause(pattern, define_lines, var_names[0], var_names[-1])
+    return api.flink_engine.build_clause(pattern, define_lines, var_names[0], var_names[-1])
 
 
 @app.get("/health")
@@ -106,9 +117,5 @@ def execute(request: ExecuteRequest):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-    profiles = flink_engine.resolve_profiles(request.project_id)
-    return flink_engine.run(t_env, clause, request.project_id, profiles)
-
-
-if __name__ == "__main__":
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    profiles = api.flink_engine.resolve_profiles(request.project_id)
+    return api.flink_engine.run(t_env, clause, request.project_id, profiles)

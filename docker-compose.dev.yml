@@ -14,9 +14,9 @@ services:
       POSTGRES_PASS: ${POSTGRES_PASS}
       #JAVA_TOOL_OPTIONS: >-
       #  -XX:+FlightRecorder
-      #  -XX:StartFlightRecording=filename=/opt/scripts/flight-recorder-profile.jfr,dumponexit=true,settings=profile
+      #  -XX:StartFlightRecording=filename=/opt/colombus-flink/scripts/flight-recorder-profile.jfr,dumponexit=true,settings=profile
     volumes:
-      - ./scripts:/opt/scripts
+      - ./scripts:/opt/colombus-flink/scripts
       - ../../data/notebooks.manifest.json:/opt/data.manifest.json:ro
     networks:
       - colombus-dev_network
@@ -25,7 +25,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.pyflink
-    command: ["python", "gateway.py"]
+    command: ["fastapi", "dev", "api/main.py", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       POSTGRES_HOST: ${POSTGRES_HOST}
       POSTGRES_PORT: ${POSTGRES_PORT}
@@ -35,7 +35,7 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      - ./scripts:/opt/scripts
+      - ./api:/opt/colombus-flink/api
     networks:
       - colombus-dev_network
 

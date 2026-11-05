@@ -6,6 +6,10 @@ from py4j.protocol import Py4JJavaError
 from pyflink.table import EnvironmentSettings, TableEnvironment
 
 
+def sql_literal(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
 def dsn() -> str:
     host = os.environ["POSTGRES_HOST"]
     port = os.environ["POSTGRES_PORT"]
@@ -91,7 +95,7 @@ MATCH_RECOGNIZE (
     ORDER BY event_time, `position`
     {clause}
 ) AS M
-WHERE matched_project_id = '{project_id}'"""
+WHERE matched_project_id = {sql_literal(project_id)}"""
 
 
 def run(

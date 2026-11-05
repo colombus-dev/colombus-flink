@@ -6,8 +6,15 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "apache-flink==2.2.1",
-    "fastapi>=0.143.0",
+    "fastapi[standard]>=0.143.0",
     "psycopg[binary]>=3.2.10",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[dependency-groups]
+dev = [
     "pytest>=9.0.3",
-    "uvicorn>=0.54.0",
+    "pytest-mock>=3.17.0",
 ]

@@ -8,6 +8,7 @@ LABEL description="This is the image used to run colombus-flink's scripts and ga
 ENV FLINK_HOME=/opt/flink
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv
 ENV PATH="$FLINK_HOME/bin:/opt/venv/bin:$PATH"
+ENV PYTHONPATH=/opt/colombus-flink
 
 RUN apt-get update && apt-get install -y openjdk-17-jre-headless zip curl && \
     rm -rf /var/lib/apt/lists/*
@@ -18,7 +19,7 @@ RUN groupadd --system --gid=9999 flink && \
 COPY --from=flink /opt/flink $FLINK_HOME
 RUN chown -R flink:flink $FLINK_HOME
 
-WORKDIR /opt/scripts
+WORKDIR /opt/colombus-flink
 
 COPY pyproject.toml uv.lock ./
 
@@ -26,6 +27,9 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=uv.lock,target=uv.lock \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
     uv sync --locked --no-install-project
+
+COPY api/ ./api/
+COPY scripts/ ./scripts/
 
 # Flink JDBC connector (core + postgres dialect) + Postgres driver
 RUN curl -fSL https://repo1.maven.org/maven2/org/apache/flink/flink-connector-jdbc-core/4.1.0-2.2/flink-connector-jdbc-core-4.1.0-2.2.jar \
