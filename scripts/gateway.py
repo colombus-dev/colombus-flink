@@ -27,16 +27,34 @@ class PatternMetaCharacters(BaseModel):
     negate: bool
 
 
+class PatternMetaInstruction(BaseModel):
+    algoFamily: str | None = None
+    algoName: str | None = None
+    library: str | None = None
+    function: str | None = None
+
+
 class PatternGroup(BaseModel):
     name: str
     steps: list[str]
     multiplicity: Literal["*", "+", "1"]
     metaCharacters: PatternMetaCharacters
+    metaInstructions: list[PatternMetaInstruction] | None = None
 
 
 class ExecuteRequest(BaseModel):
     project_id: str
     pattern: list[PatternGroup]
+
+
+def meta_instruction_condition(var: str, mi: PatternMetaInstruction) -> str:
+    checks = [
+        f"'{value}' = ANY({var}.`{field}`)"
+        for field, value in mi.model_dump(exclude_none=True).items()
+    ]
+    if not checks:
+        raise ValueError("a metaInstructions entry must set at least one field")
+    return " OR ".join(checks)
 
 
 def clause_from_groups(groups: list[PatternGroup]) -> str:
@@ -63,6 +81,8 @@ def clause_from_groups(groups: list[PatternGroup]) -> str:
         condition = " OR ".join(f"{var}.name = '{step}'" for step in group.steps)
         if group.metaCharacters.negate:
             condition = f"NOT ({condition})"
+        for mi in group.metaInstructions or []:
+            condition = f"({condition}) AND ({meta_instruction_condition(var, mi)})"
         if group.metaCharacters.startsWith:
             condition = f"({condition}) AND {var}.`position` = 0"
         if group.metaCharacters.endsWith:
