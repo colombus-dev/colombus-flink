@@ -1,14 +1,11 @@
 #!/usr/bin/env -S uv run python
 import argparse
 import json
-import os
 import pathlib
 import statistics
-import time
 
-import psycopg
-from py4j.protocol import Py4JJavaError
-from pyflink.table import EnvironmentSettings, TableEnvironment
+import flink_engine
+from pyflink.table import TableEnvironment
 
 PROJECT_NAME = "scale-test"
 MANIFEST_PATH = pathlib.Path("/opt/data.manifest.json")
@@ -47,89 +44,13 @@ def clause_from_pairs(pattern: str, pairs: list[tuple[str, str]]) -> str:
         else:
             define_lines.append(f"{var} AS {var}.name = '{value}'")
 
-    first_var = pairs[0][0]
-    last_var = pairs[-1][0]
-    return (
-        "MEASURES\n"
-        f"    FIRST({first_var}.profile_id) AS matched_profile_id,\n"
-        f"    FIRST({first_var}.project_id) AS matched_project_id,\n"
-        f"    FIRST({first_var}.`position`) AS match_start,\n"
-        f"    LAST({last_var}.`position`) AS match_end\n"
-        "ONE ROW PER MATCH\n"
-        "AFTER MATCH SKIP PAST LAST ROW\n"
-        f"PATTERN ({pattern})\n"
-        "DEFINE\n    " + ",\n    ".join(define_lines)
-    )
+    return flink_engine.build_clause(pattern, define_lines, pairs[0][0], pairs[-1][0])
 
 
-def build_sql(clause: str, project_id: str) -> str:
-    return f"""SELECT * FROM step_events
-MATCH_RECOGNIZE (
-    PARTITION BY profile_id
-    ORDER BY event_time, `position`
-    {clause}
-) AS M
-WHERE matched_project_id = '{project_id}'"""
-
-
-def dsn() -> str:
-    host = os.environ["POSTGRES_HOST"]
-    port = os.environ["POSTGRES_PORT"]
-    db = os.environ["POSTGRES_DB"]
-    user = os.environ["POSTGRES_USER"]
-    password = os.environ["POSTGRES_PASS"]
-    return f"postgresql://{user}:{password}@{host}:{port}/{db}"
-
-
-def resolve_project_id(project_name: str) -> str:
-    with psycopg.connect(dsn()) as conn, conn.cursor() as cur:
-        cur.execute("SELECT id::text FROM project WHERE name = %s", (project_name,))
-        row = cur.fetchone()
-        if row is None:
-            raise SystemExit(
-                f"Project '{project_name}' not found, run "
-                "scripts/benchmark/seed.py in colombus first"
-            )
-        return row[0]
-
-
-def resolve_profiles(project_id: str) -> dict[str, str]:
-    with psycopg.connect(dsn()) as conn, conn.cursor() as cur:
-        cur.execute(
-            "SELECT id::text, name FROM profile WHERE project_id = %s", (project_id,)
-        )
-        return dict(cur.fetchall())
-
-
-def jdbc_url() -> str:
-    host = os.environ["POSTGRES_HOST"]
-    port = os.environ["POSTGRES_PORT"]
-    db = os.environ["POSTGRES_DB"]
-    return f"jdbc:postgresql://{host}:{port}/{db}"
-
-
-def create_table_env() -> TableEnvironment:
-    env_settings = EnvironmentSettings.in_batch_mode()
-    t_env = TableEnvironment.create(env_settings)
-    t_env.get_config().set("table.exec.resource.default-parallelism", "1")
-    t_env.execute_sql(f"""
-        CREATE TABLE step_events (
-            profile_id STRING,
-            project_id STRING,
-            `position` INT,
-            name STRING,
-            event_time AS TIMESTAMP '1970-01-01 00:00:00' + `position` * INTERVAL '1' SECOND,
-            WATERMARK FOR event_time AS event_time - INTERVAL '5' SECOND
-        ) WITH (
-            'connector' = 'jdbc',
-            'url' = '{jdbc_url()}',
-            'table-name' = 'flink_step_with_project',
-            'username' = '{os.environ["POSTGRES_USER"]}',
-            'password' = '{os.environ["POSTGRES_PASS"]}',
-            'scan.fetch-size' = '10000'
-        )
-    """)
-    return t_env
+def flat_clause(terms: list[str]) -> str:
+    var_names = [f"A{i}" for i in range(len(terms))]
+    pattern = " ".join(var_names)
+    return clause_from_pairs(pattern, list(zip(var_names, terms)))
 
 
 def timing_stats(samples_ms: list[float]) -> dict:
@@ -145,7 +66,7 @@ def timing_stats(samples_ms: list[float]) -> dict:
     }
 
 
-def run(
+def run_repeated(
     t_env: TableEnvironment,
     clause: str,
     repeat: int,
@@ -153,18 +74,14 @@ def run(
     profiles: dict[str, str],
     quiet: bool = False,
 ) -> dict:
-    query = build_sql(clause, project_id)
     if not quiet:
-        print(f"query:\n{query}\n")
+        print(f"query:\n{flink_engine.build_sql(clause, project_id)}\n")
 
     timings_ms = []
-    match_occurrences = 0
-    matches: list[dict] = []
-    for i in range(repeat):
-        start = time.perf_counter()
-        try:
-            df = t_env.sql_query(query).to_pandas()
-        except Py4JJavaError:
+    result = {"matches": [], "match_occurrences": 0}
+    for _ in range(repeat):
+        result = flink_engine.run(t_env, clause, project_id, profiles)
+        if result.get("timed_out"):
             return {
                 "approach": "flink match_recognize",
                 "matches": [],
@@ -172,33 +89,14 @@ def run(
                 "timing_ms": TIMED_OUT_TIMING,
                 "timed_out": True,
             }
-        timings_ms.append((time.perf_counter() - start) * 1000)
-
-        if i == 0:
-            grouped: dict[str, list] = {}
-            for r in df.to_dict("records"):
-                profile_name = profiles[r["matched_profile_id"]]
-                grouped.setdefault(profile_name, []).append(
-                    {"match_start": r["match_start"], "match_end": r["match_end"]}
-                )
-            matches = [
-                {"profile_name": name, "occurrences": occurrences}
-                for name, occurrences in grouped.items()
-            ]
-            match_occurrences = sum(len(m["occurrences"]) for m in matches)
+        timings_ms.append(result["elapsed_ms"])
 
     return {
         "approach": "flink match_recognize",
-        "matches": matches,
-        "match_occurrences": match_occurrences,
+        "matches": result["matches"],
+        "match_occurrences": result["match_occurrences"],
         "timing_ms": timing_stats(timings_ms),
     }
-
-
-def flat_clause(terms: list[str]) -> str:
-    var_names = [f"A{i}" for i in range(len(terms))]
-    pattern = " ".join(var_names)
-    return clause_from_pairs(pattern, list(zip(var_names, terms)))
 
 
 def sequence_matches(sequence: list[str], terms: list[str]) -> bool:
@@ -221,9 +119,9 @@ def build_test_battery(needles: dict[str, list[str]]) -> list[tuple[str, list[st
 def run_test_mode(repeat: int, quiet: bool = False) -> None:
     manifest = json.loads(MANIFEST_PATH.read_text())
     notebooks = manifest["notebooks"]
-    project_id = resolve_project_id(PROJECT_NAME)
-    profiles = resolve_profiles(project_id)
-    t_env = create_table_env()
+    project_id = flink_engine.resolve_project_id(PROJECT_NAME)
+    profiles = flink_engine.resolve_profiles(project_id)
+    t_env = flink_engine.create_table_env()
 
     all_correct = True
     for name, terms in build_test_battery(manifest["needles"]):
@@ -232,7 +130,9 @@ def run_test_mode(repeat: int, quiet: bool = False) -> None:
             for profile_name, profile in notebooks.items()
             if sequence_matches(profile["steps"], terms)
         )
-        result = run(t_env, flat_clause(terms), repeat, project_id, profiles, quiet=quiet)
+        result = run_repeated(
+            t_env, flat_clause(terms), repeat, project_id, profiles, quiet=quiet
+        )
         actual = sorted(m["profile_name"] for m in result["matches"])
         correct = actual == expected
         all_correct = all_correct and correct
@@ -275,11 +175,11 @@ def main(argv: list[str] | None = None) -> None:
     if not args.pattern or not args.define:
         raise SystemExit("pass --pattern and --define, or --test")
 
-    project_id = args.project_id or resolve_project_id(PROJECT_NAME)
-    profiles = resolve_profiles(project_id)
-    t_env = create_table_env()
+    project_id = args.project_id or flink_engine.resolve_project_id(PROJECT_NAME)
+    profiles = flink_engine.resolve_profiles(project_id)
+    t_env = flink_engine.create_table_env()
     clause = clause_from_pairs(args.pattern, parse_define(args.define))
-    result = run(t_env, clause, args.repeat, project_id, profiles, quiet=args.quiet)
+    result = run_repeated(t_env, clause, args.repeat, project_id, profiles, quiet=args.quiet)
     print(json.dumps(result, indent=2, default=str))
 
 

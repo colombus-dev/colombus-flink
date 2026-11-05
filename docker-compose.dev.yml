@@ -21,6 +21,24 @@ services:
     networks:
       - colombus-dev_network
 
+  flink_gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile.pyflink
+    command: ["python", "gateway.py"]
+    environment:
+      POSTGRES_HOST: ${POSTGRES_HOST}
+      POSTGRES_PORT: ${POSTGRES_PORT}
+      POSTGRES_DB:   ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASS: ${POSTGRES_PASS}
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./scripts:/opt/scripts
+    networks:
+      - colombus-dev_network
+
 networks:
   colombus-dev_network:
     external: true

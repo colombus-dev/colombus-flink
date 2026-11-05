@@ -1,0 +1,94 @@
+#!/usr/bin/env -S uv run python
+from contextlib import asynccontextmanager
+from typing import Literal
+
+import flink_engine
+import uvicorn
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
+from pyflink.table import TableEnvironment
+
+t_env: TableEnvironment | None = None
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global t_env
+    t_env = flink_engine.create_table_env()
+    yield
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+class PatternMetaCharacters(BaseModel):
+    startsWith: bool
+    endsWith: bool
+    negate: bool
+
+
+class PatternGroup(BaseModel):
+    name: str
+    steps: list[str]
+    multiplicity: Literal["*", "+", "1"]
+    metaCharacters: PatternMetaCharacters
+
+
+class ExecuteRequest(BaseModel):
+    project_id: str
+    pattern: list[PatternGroup]
+
+
+def clause_from_groups(groups: list[PatternGroup]) -> str:
+    if not groups:
+        raise ValueError("pattern must have at least one group")
+
+    var_names = [f"G{i}" for i in range(len(groups))]
+    pattern_tokens = []
+    define_lines = []
+
+    for i, (var, group) in enumerate(zip(var_names, groups)):
+        if group.metaCharacters.startsWith and i != 0:
+            raise ValueError("startsWith is only valid on the first group")
+        if group.metaCharacters.endsWith and i != len(groups) - 1:
+            raise ValueError("endsWith is only valid on the last group")
+
+        if not group.steps:
+            pattern_tokens.append(f"{var}*?")
+            define_lines.append(f"{var} AS TRUE")
+            continue
+
+        suffix = "" if group.multiplicity == "1" else group.multiplicity
+        pattern_tokens.append(f"{var}{suffix}")
+        condition = " OR ".join(f"{var}.name = '{step}'" for step in group.steps)
+        if group.metaCharacters.negate:
+            condition = f"NOT ({condition})"
+        if group.metaCharacters.startsWith:
+            condition = f"({condition}) AND {var}.`position` = 0"
+        if group.metaCharacters.endsWith:
+            condition = f"({condition}) AND {var}.`position` = {var}.max_position"
+        define_lines.append(f"{var} AS {condition}")
+
+    pattern = " ".join(pattern_tokens)
+    return flink_engine.build_clause(pattern, define_lines, var_names[0], var_names[-1])
+
+
+@app.get("/health")
+def health():
+    return "ok"
+
+
+@app.post("/execute")
+def execute(request: ExecuteRequest):
+    assert t_env is not None
+    try:
+        clause = clause_from_groups(request.pattern)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    profiles = flink_engine.resolve_profiles(request.project_id)
+    return flink_engine.run(t_env, clause, request.project_id, profiles)
+
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="0.0.0.0", port=8000)
