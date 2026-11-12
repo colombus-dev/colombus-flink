@@ -1,0 +1,46 @@
+repos:
+- repo: https://github.com/astral-sh/ruff-pre-commit
+  rev: v0.17.5
+  hooks:
+  - id: ruff
+    args: [--fix, --select, "I"]
+  - id: ruff-format
+
+- repo: https://github.com/hadolint/hadolint
+  rev: v2.15.1
+  hooks:
+  - id: hadolint-docker
+    args: [--failure-threshold, error]
+
+- repo: https://github.com/pre-commit/pre-commit-hooks
+  rev: v6.0.0
+  hooks:
+  - id: trailing-whitespace
+  - id: end-of-file-fixer
+  - id: check-yaml
+  - id: check-toml
+  - id: check-merge-conflict
+  - id: check-added-large-files
+    args: [--maxkb=1000]
+  - id: debug-statements
+
+- repo: local
+  hooks:
+  - id: pyright
+    name: pyright
+    entry: uv run --group dev pyright
+    language: system
+    types: [python]
+    pass_filenames: false
+  - id: pytest
+    name: pytest
+    entry: uv run --group dev pytest -q
+    language: system
+    types: [python]
+    pass_filenames: false
+  - id: uv-audit
+    name: uv audit (all groups and extras)
+    entry: uv audit --locked --preview-features audit-command
+    language: system
+    files: ^(pyproject\.toml|uv\.lock)$
+    pass_filenames: false

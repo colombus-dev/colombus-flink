@@ -13,6 +13,11 @@ dependencies = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
+[tool.pyright]
+include = ["api", "scripts", "tests", "conftest.py"]
+venvPath = "."
+venv = ".venv"
+
 [dependency-groups]
 dev = [
     "pre-commit>=4.6.2",

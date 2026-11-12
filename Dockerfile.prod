@@ -1,0 +1,51 @@
+FROM flink:2.2.1-java17 AS flink
+
+FROM ghcr.io/astral-sh/uv:python3.11-bookworm
+
+LABEL version="0.1"
+LABEL description="This is the image used to run the colombus-flink gateway."
+
+ENV FLINK_HOME=/opt/flink
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv
+ENV PATH="$FLINK_HOME/bin:/opt/venv/bin:$PATH"
+ENV PYTHONPATH=/opt/colombus-flink
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends openjdk-17-jre-headless zip curl && \
+    rm -rf /var/lib/apt/lists/*
+
+RUN groupadd --system --gid=9999 flink && \
+    useradd --system --home-dir $FLINK_HOME --uid=9999 --gid=flink flink
+
+COPY --from=flink /opt/flink $FLINK_HOME
+
+# Flink JDBC connector (core + postgres dialect) + Postgres driver
+RUN curl -fSL https://repo1.maven.org/maven2/org/apache/flink/flink-connector-jdbc-core/4.1.0-2.2/flink-connector-jdbc-core-4.1.0-2.2.jar \
+         -o $FLINK_HOME/lib/flink-connector-jdbc-core.jar && \
+    curl -fSL https://repo1.maven.org/maven2/org/apache/flink/flink-connector-jdbc-postgres/4.1.0-2.2/flink-connector-jdbc-postgres-4.1.0-2.2.jar \
+         -o $FLINK_HOME/lib/flink-connector-jdbc-postgres.jar && \
+    curl -fSL https://jdbc.postgresql.org/download/postgresql-42.7.9.jar \
+         -o $FLINK_HOME/lib/postgresql-jdbc.jar && \
+    curl -fSL https://repo1.maven.org/maven2/io/openlineage/openlineage-sql-java/1.32.0/openlineage-sql-java-1.32.0.jar \
+         -o $FLINK_HOME/lib/openlineage-sql-java.jar && \
+    zip -d $FLINK_HOME/lib/flink-connector-jdbc-postgres.jar \
+        "META-INF/services/org.apache.flink.connector.jdbc.lineage.JdbcLocationExtractorFactory" && \
+    chown -R flink:flink $FLINK_HOME
+
+WORKDIR /opt/colombus-flink
+
+RUN --mount=type=cache,target=/root/.cache/uv \
+    --mount=type=bind,source=uv.lock,target=uv.lock \
+    --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
+    uv sync --locked --no-install-project --no-dev
+
+COPY api/ ./api/
+
+USER flink
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD curl -f http://localhost:8000/health || exit 1
+
+CMD ["fastapi", "run", "api/main.py", "--host", "0.0.0.0", "--port", "8000"]
