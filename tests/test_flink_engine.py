@@ -24,18 +24,28 @@ def test_sql_literal_escapes_single_quotes():
 
 def test_build_clause_assembles_pattern_and_define():
     clause = api.flink_engine.build_clause(
-        "A B", ["A AS A.name = 'x'", "B AS B.name = 'y'"], "A", "B"
+        "A B", ["A AS A.name = 'x'", "B AS B.name = 'y'"]
     )
     assert "PATTERN (A B)" in clause
     assert "A AS A.name = 'x'" in clause
+    assert "FIRST(`position`) AS match_start" in clause
+    assert "LAST(`position`) AS match_end" in clause
+
+
+def test_build_clause_adds_range_measures():
+    clause = api.flink_engine.build_clause("A B", ["A AS TRUE", "B AS TRUE"], ["A", "B"])
+    assert "FIRST(A.`position`) AS A_start" in clause
+    assert "LAST(A.`position`) AS A_end" in clause
+    assert "FIRST(B.`position`) AS B_start" in clause
+    assert "LAST(B.`position`) AS B_end" in clause
 
 
 def test_build_sql_scopes_by_project_and_escapes_it():
     sql = api.flink_engine.build_sql("PATTERN (A)\nDEFINE A AS TRUE", "proj-1")
-    assert "WHERE matched_project_id = 'proj-1'" in sql
+    assert "WHERE project_id = 'proj-1'" in sql
 
     injected = api.flink_engine.build_sql("PATTERN (A)\nDEFINE A AS TRUE", "x' OR '1'='1")
-    assert "WHERE matched_project_id = 'x'' OR ''1''=''1'" in injected
+    assert "WHERE project_id = 'x'' OR ''1''=''1'" in injected
 
 
 def test_resolve_project_id_found(mocker):
@@ -102,6 +112,39 @@ def test_run_groups_matches_by_profile_name(mocker):
     assert "elapsed_ms" in result
 
 
+def test_run_includes_profile_id_per_match(mocker):
+    t_env = make_t_env(
+        mocker,
+        [{"matched_profile_id": "p1", "match_start": 0, "match_end": 1}],
+    )
+    result = api.flink_engine.run(
+        t_env, "PATTERN (A)\nDEFINE A AS TRUE", "proj-1", {"p1": "notebook-1"}
+    )
+    assert result["matches"][0]["profile_id"] == "p1"
+
+
+def test_run_builds_ranges_and_handles_unmatched_optional_var(mocker):
+    t_env = make_t_env(
+        mocker,
+        [
+            {
+                "matched_profile_id": "p1",
+                "match_start": 3,
+                "match_end": 5,
+                "A_start": 3,
+                "A_end": 4,
+                "B_start": float("nan"),
+                "B_end": float("nan"),
+            }
+        ],
+    )
+    result = api.flink_engine.run(
+        t_env, "PATTERN (A B*?)\nDEFINE A AS TRUE", "proj-1", {"p1": "n1"}, ["A", "B"]
+    )
+    occurrence = result["matches"][0]["occurrences"][0]
+    assert occurrence["ranges"] == {"A": [3, 4], "B": None}
+
+
 def test_run_no_matches(mocker):
     t_env = make_t_env(mocker, [])
     result = api.flink_engine.run(t_env, "PATTERN (A)\nDEFINE A AS TRUE", "proj-1", {})
@@ -109,14 +152,9 @@ def test_run_no_matches(mocker):
     assert result["match_occurrences"] == 0
 
 
-def test_run_timed_out(mocker):
-    class FakeJavaError(Exception):
-        pass
-
-    mocker.patch.object(api.flink_engine, "Py4JJavaError", FakeJavaError)
-
+def test_run_failed(mocker):
     t_env = mocker.MagicMock()
-    t_env.sql_query.side_effect = FakeJavaError("boom")
+    t_env.sql_query.side_effect = Exception("boom")
 
     result = api.flink_engine.run(t_env, "PATTERN (A)\nDEFINE A AS TRUE", "proj-1", {})
 
@@ -124,5 +162,6 @@ def test_run_timed_out(mocker):
         "matches": [],
         "match_occurrences": -1,
         "elapsed_ms": -1,
-        "timed_out": True,
+        "failed": True,
+        "error": "boom",
     }

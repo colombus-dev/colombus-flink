@@ -42,8 +42,8 @@ def test_clause_from_pairs_multiple_vars():
     clause = scripts.query.clause_from_pairs(
         "A B", [("A", "Data Preparation"), ("B", "Model Deployment")]
     )
-    assert "FIRST(A.profile_id)" in clause
-    assert "LAST(B.`position`)" in clause
+    assert "FIRST(profile_id) AS matched_profile_id" in clause
+    assert "LAST(`position`) AS match_end" in clause
 
 
 def test_flat_clause_builds_sequential_pattern():
@@ -106,16 +106,23 @@ def test_run_repeated_aggregates_timing_over_repeats(mocker):
     assert result["timing_ms"]["mean_ms"] == 15.0
 
 
-def test_run_repeated_propagates_timeout(mocker):
+def test_run_repeated_propagates_failure(mocker):
     mocker.patch.object(
         api.flink_engine,
         "run",
-        return_value={"matches": [], "match_occurrences": -1, "elapsed_ms": -1, "timed_out": True},
+        return_value={
+            "matches": [],
+            "match_occurrences": -1,
+            "elapsed_ms": -1,
+            "failed": True,
+            "error": "boom",
+        },
     )
 
     result = scripts.query.run_repeated(
         mocker.MagicMock(), "PATTERN (A)\nDEFINE A AS TRUE", 1, "proj-1", {}, quiet=True
     )
 
-    assert result["timed_out"] is True
+    assert result["failed"] is True
     assert result["match_occurrences"] == -1
+    assert result["error"] == "boom"

@@ -38,6 +38,12 @@ services:
       - ./api:/opt/colombus-flink/api
     networks:
       - colombus-dev_network
+    healthcheck:
+      test: curl -f http://localhost:8000/health || exit 1
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 60s
 
 networks:
   colombus-dev_network:

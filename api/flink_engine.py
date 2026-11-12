@@ -1,9 +1,12 @@
+import logging
 import os
 import time
 
+import pandas as pd
 import psycopg
-from py4j.protocol import Py4JJavaError
 from pyflink.table import EnvironmentSettings, TableEnvironment
+
+logger = logging.getLogger(__name__)
 
 
 def sql_literal(value: str) -> str:
@@ -54,10 +57,10 @@ def create_table_env() -> TableEnvironment:
             `position` INT,
             max_position INT,
             name STRING,
-            `algoFamily` ARRAY<STRING>,
-            `algoName` ARRAY<STRING>,
-            library ARRAY<STRING>,
-            function ARRAY<STRING>,
+            algofamily ARRAY<STRING>,
+            algoname ARRAY<STRING>,
+            `library` ARRAY<STRING>,
+            `function` ARRAY<STRING>,
             event_time AS TIMESTAMP '1970-01-01 00:00:00' + `position` * INTERVAL '1' SECOND,
             WATERMARK FOR event_time AS event_time - INTERVAL '5' SECOND
         ) WITH (
@@ -73,14 +76,20 @@ def create_table_env() -> TableEnvironment:
 
 
 def build_clause(
-    pattern: str, define_lines: list[str], first_var: str, last_var: str
+    pattern: str,
+    define_lines: list[str],
+    range_vars: list[str] | None = None,
 ) -> str:
+    measures = [
+        "    FIRST(profile_id) AS matched_profile_id",
+        "    FIRST(`position`) AS match_start",
+        "    LAST(`position`) AS match_end",
+    ]
+    for var in range_vars if range_vars is not None else []:
+        measures.append(f"    FIRST({var}.`position`) AS {var}_start")
+        measures.append(f"    LAST({var}.`position`) AS {var}_end")
     return (
-        "MEASURES\n"
-        f"    FIRST({first_var}.profile_id) AS matched_profile_id,\n"
-        f"    FIRST({first_var}.project_id) AS matched_project_id,\n"
-        f"    FIRST({first_var}.`position`) AS match_start,\n"
-        f"    LAST({last_var}.`position`) AS match_end\n"
+        "MEASURES\n" + ",\n".join(measures) + "\n"
         "ONE ROW PER MATCH\n"
         "AFTER MATCH SKIP PAST LAST ROW\n"
         f"PATTERN ({pattern})\n"
@@ -89,36 +98,61 @@ def build_clause(
 
 
 def build_sql(clause: str, project_id: str) -> str:
-    return f"""SELECT * FROM step_events
-MATCH_RECOGNIZE (
+    return f"""SELECT * FROM (
+    SELECT * FROM step_events WHERE project_id = {sql_literal(project_id)}
+) MATCH_RECOGNIZE (
     PARTITION BY profile_id
     ORDER BY event_time, `position`
     {clause}
-) AS M
-WHERE matched_project_id = {sql_literal(project_id)}"""
+) AS M"""
 
 
 def run(
-    t_env: TableEnvironment, clause: str, project_id: str, profiles: dict[str, str]
+    t_env: TableEnvironment,
+    clause: str,
+    project_id: str,
+    profiles: dict[str, str],
+    range_vars: list[str] | None = None,
 ) -> dict:
     query = build_sql(clause, project_id)
+    range_vars = range_vars if range_vars is not None else []
 
     start = time.perf_counter()
     try:
         df = t_env.sql_query(query).to_pandas()
-    except Py4JJavaError:
-        return {"matches": [], "match_occurrences": -1, "elapsed_ms": -1, "timed_out": True}
+    except Exception as e:
+        logger.error(f"Flink query failed:\n{query}\n{e}")
+        return {
+            "matches": [],
+            "match_occurrences": -1,
+            "elapsed_ms": -1,
+            "failed": True,
+            "error": str(e),
+        }
     elapsed_ms = (time.perf_counter() - start) * 1000
 
-    grouped: dict[str, list] = {}
+    # One row per match, grouped by profile. A null span means the group matched nothing.
+    occurrences_by_profile_id: dict[str, list] = {}
     for r in df.to_dict("records"):
-        profile_name = profiles[r["matched_profile_id"]]
-        grouped.setdefault(profile_name, []).append(
-            {"match_start": r["match_start"], "match_end": r["match_end"]}
-        )
+        if pd.isna(r["match_start"]):
+            continue
+        occurrence: dict = {
+            "match_start": int(r["match_start"]),
+            "match_end": int(r["match_end"]),
+        }
+        if range_vars:
+            occurrence["ranges"] = {
+                var: None if pd.isna(r[f"{var}_start"]) else [int(r[f"{var}_start"]), int(r[f"{var}_end"])]
+                for var in range_vars
+            }
+        occurrences_by_profile_id.setdefault(r["matched_profile_id"], []).append(occurrence)
     matches = [
-        {"profile_name": name, "occurrences": occurrences}
-        for name, occurrences in grouped.items()
+        {
+            "profile_name": profiles[profile_id],
+            "profile_id": profile_id,
+            "occurrences": occurrences,
+        }
+        for profile_id, occurrences in occurrences_by_profile_id.items()
     ]
     return {
         "matches": matches,

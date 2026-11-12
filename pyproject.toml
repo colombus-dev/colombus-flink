@@ -15,6 +15,8 @@ testpaths = ["tests"]
 
 [dependency-groups]
 dev = [
+    "pre-commit>=4.6.2",
+    "pyright>=1.1.414",
     "pytest>=9.0.3",
     "pytest-mock>=3.17.0",
 ]

@@ -46,7 +46,7 @@ def clause_from_pairs(pattern: str, pairs: list[tuple[str, str]]) -> str:
         else:
             define_lines.append(f"{var} AS {var}.name = {api.flink_engine.sql_literal(value)}")
 
-    return api.flink_engine.build_clause(pattern, define_lines, pairs[0][0], pairs[-1][0])
+    return api.flink_engine.build_clause(pattern, define_lines)
 
 
 def flat_clause(terms: list[str]) -> str:
@@ -83,13 +83,14 @@ def run_repeated(
     result = {"matches": [], "match_occurrences": 0}
     for _ in range(repeat):
         result = api.flink_engine.run(t_env, clause, project_id, profiles)
-        if result.get("timed_out"):
+        if result.get("failed"):
             return {
                 "approach": "flink match_recognize",
                 "matches": [],
                 "match_occurrences": -1,
                 "timing_ms": TIMED_OUT_TIMING,
-                "timed_out": True,
+                "failed": True,
+                "error": result.get("error"),
             }
         timings_ms.append(result["elapsed_ms"])
 
