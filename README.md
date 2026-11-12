@@ -1,42 +1,17 @@
-# Flink sequence matching benchmarks
+# Colombus Flink
 
-## Scripts:
+Flink gateway API and benchmark scripts for Colombus pattern matching, against a shared database.
 
-- seed.py: loads notebooks into pg
-- query.py: runs a search query or runs a test battery
+## Develop
 
+```bash
+cp .env.sample.dev .env # then edit .env
+docker network create colombus-dev_network  # once
+docker compose -f docker-compose.dev.yml up --build flink_gateway
 ```
-docker compose up -d --build pyflink
-docker compose exec pyflink python seed.py --truncate
-docker compose exec pyflink python query.py --test
-```
 
-## Pattern examples:
+## Contributing
 
-Here's a list of examples supported. Note that patterns can't end on a quantifier,
-so each one below is followed by a trailing step.
-
-```
-# zero or more
-docker compose exec pyflink python query.py --pattern "A* B" --define "A=Data Preparation,B=Data Modeling"
-
-# one or more
-docker compose exec pyflink python query.py --pattern "A+ B" --define "A=Data Preparation,B=Data Modeling"
-
-# optional (zero or one)
-docker compose exec pyflink python query.py --pattern "A? B" --define "A=Data Preparation,B=Data Modeling"
-
-# exactly n
-docker compose exec pyflink python query.py --pattern "A{3} B" --define "A=Data Preparation,B=Data Modeling"
-
-# n or more
-docker compose exec pyflink python query.py --pattern "A{2,} B" --define "A=Data Preparation,B=Data Modeling"
-
-# n to m
-docker compose exec pyflink python query.py --pattern "A{2,3} B" --define "A=Data Preparation,B=Data Modeling"
-
-# 0 to m
-docker compose exec pyflink python query.py --pattern "A{,3} B" --define "A=Data Preparation,B=Data Modeling"
-
-# NOT SUPPORTED : groups (A B)+, alternation (A | B), PERMUTE, anchors ^ $
+```bash
+uv run --with pre-commit pre-commit install
 ```

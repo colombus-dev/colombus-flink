@@ -6,9 +6,17 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "apache-flink==2.2.1",
-    "duckdb>=1.5.2",
-    "jupyter>=1.1.1",
-    "polars>=1.40.1",
+    "fastapi[standard]>=0.143.0",
     "psycopg[binary]>=3.2.10",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[dependency-groups]
+dev = [
+    "pre-commit>=4.6.2",
+    "pyright>=1.1.414",
     "pytest>=9.0.3",
+    "pytest-mock>=3.17.0",
 ]

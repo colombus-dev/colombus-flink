@@ -1,36 +1,50 @@
-# Dockerfile.pyflink
-# Flink base + Python + pyflink + postgres JDBC driver
+FROM flink:2.2.1-java17 AS flink
 
-FROM flink:2.2.1-java17
+FROM ghcr.io/astral-sh/uv:python3.11-bookworm
 
-USER root
+LABEL version="0.1"
+LABEL description="This is the image used to run colombus-flink's scripts and gateway."
 
-# Install Python
-RUN apt-get update && apt-get install -y python3 python3-pip python3-venv zip && \
+ENV FLINK_HOME=/opt/flink
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv
+ENV PATH="$FLINK_HOME/bin:/opt/venv/bin:$PATH"
+ENV PYTHONPATH=/opt/colombus-flink
+
+RUN apt-get update && apt-get install -y openjdk-17-jre-headless zip curl && \
     rm -rf /var/lib/apt/lists/*
 
-RUN python3 -m venv /opt/venv
-ENV PATH="/opt/venv/bin:$PATH"
+RUN groupadd --system --gid=9999 flink && \
+    useradd --system --home-dir $FLINK_HOME --uid=9999 --gid=flink flink
 
-# Install PyFlink (must match Flink image version)
-RUN pip install apache-flink==2.2.1 "psycopg[binary]>=3.2.10"
+COPY --from=flink /opt/flink $FLINK_HOME
+RUN chown -R flink:flink $FLINK_HOME
 
-# Download Flink JDBC connector (core + postgres dialect) + Postgres driver into lib
+WORKDIR /opt/colombus-flink
+
+COPY pyproject.toml uv.lock ./
+
+RUN --mount=type=cache,target=/root/.cache/uv \
+    --mount=type=bind,source=uv.lock,target=uv.lock \
+    --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
+    uv sync --locked --no-install-project
+
+COPY api/ ./api/
+COPY scripts/ ./scripts/
+
+# Flink JDBC connector (core + postgres dialect) + Postgres driver
 RUN curl -fSL https://repo1.maven.org/maven2/org/apache/flink/flink-connector-jdbc-core/4.1.0-2.2/flink-connector-jdbc-core-4.1.0-2.2.jar \
-         -o /opt/flink/lib/flink-connector-jdbc-core.jar && \
+         -o $FLINK_HOME/lib/flink-connector-jdbc-core.jar && \
     curl -fSL https://repo1.maven.org/maven2/org/apache/flink/flink-connector-jdbc-postgres/4.1.0-2.2/flink-connector-jdbc-postgres-4.1.0-2.2.jar \
-         -o /opt/flink/lib/flink-connector-jdbc-postgres.jar && \
+         -o $FLINK_HOME/lib/flink-connector-jdbc-postgres.jar && \
     curl -fSL https://jdbc.postgresql.org/download/postgresql-42.7.9.jar \
-         -o /opt/flink/lib/postgresql-jdbc.jar && \
+         -o $FLINK_HOME/lib/postgresql-jdbc.jar && \
     curl -fSL https://repo1.maven.org/maven2/io/openlineage/openlineage-sql-java/1.32.0/openlineage-sql-java-1.32.0.jar \
-         -o /opt/flink/lib/openlineage-sql-java.jar && \
-    zip -d /opt/flink/lib/flink-connector-jdbc-postgres.jar \
+         -o $FLINK_HOME/lib/openlineage-sql-java.jar && \
+    zip -d $FLINK_HOME/lib/flink-connector-jdbc-postgres.jar \
         "META-INF/services/org.apache.flink.connector.jdbc.lineage.JdbcLocationExtractorFactory" && \
-    chown flink:flink /opt/flink/lib/flink-connector-jdbc-core.jar \
-                       /opt/flink/lib/flink-connector-jdbc-postgres.jar \
-                       /opt/flink/lib/postgresql-jdbc.jar \
-                       /opt/flink/lib/openlineage-sql-java.jar
-
-WORKDIR /opt/scripts
+    chown flink:flink $FLINK_HOME/lib/flink-connector-jdbc-core.jar \
+                       $FLINK_HOME/lib/flink-connector-jdbc-postgres.jar \
+                       $FLINK_HOME/lib/postgresql-jdbc.jar \
+                       $FLINK_HOME/lib/openlineage-sql-java.jar
 
 USER flink

@@ -1,0 +1,51 @@
+services:
+
+  pyflink:
+    build:
+      context: .
+      dockerfile: Dockerfile.pyflink
+    container_name: pyflink-runner
+    command: ["sleep", "infinity"]
+    environment:
+      POSTGRES_HOST: ${POSTGRES_HOST}
+      POSTGRES_PORT: ${POSTGRES_PORT}
+      POSTGRES_DB:   ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASS: ${POSTGRES_PASS}
+      #JAVA_TOOL_OPTIONS: >-
+      #  -XX:+FlightRecorder
+      #  -XX:StartFlightRecording=filename=/opt/colombus-flink/scripts/flight-recorder-profile.jfr,dumponexit=true,settings=profile
+    volumes:
+      - ./scripts:/opt/colombus-flink/scripts
+      - ../../data/notebooks.manifest.json:/opt/data.manifest.json:ro
+    networks:
+      - colombus-dev_network
+
+  flink_gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile.pyflink
+    command: ["fastapi", "dev", "api/main.py", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      POSTGRES_HOST: ${POSTGRES_HOST}
+      POSTGRES_PORT: ${POSTGRES_PORT}
+      POSTGRES_DB:   ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASS: ${POSTGRES_PASS}
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./api:/opt/colombus-flink/api
+    networks:
+      - colombus-dev_network
+    healthcheck:
+      test: curl -f http://localhost:8000/health || exit 1
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 60s
+
+networks:
+  colombus-dev_network:
+    external: true
+    name: colombus-dev_network
