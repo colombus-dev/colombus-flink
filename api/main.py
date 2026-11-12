@@ -10,17 +10,20 @@ from pyflink.table import TableEnvironment
 import api.flink_engine
 
 # Keep all flink tasks on one thread to prevent planner state crashes.
-flink_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="flink")
+flink_executor: ThreadPoolExecutor | None = None
 t_env: TableEnvironment | None = None
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global t_env
+    global flink_executor, t_env
+    flink_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="flink")
     loop = asyncio.get_running_loop()
     t_env = await loop.run_in_executor(flink_executor, api.flink_engine.create_table_env)
     yield
     flink_executor.shutdown(wait=False)
+    flink_executor = None
+    t_env = None
 
 
 app = FastAPI(lifespan=lifespan)
@@ -122,6 +125,7 @@ def health():
 
 @app.post("/execute")
 async def execute(request: ExecuteRequest):
+    assert flink_executor is not None
     assert t_env is not None
     try:
         clause, group_vars = clause_from_groups(request.pattern)
