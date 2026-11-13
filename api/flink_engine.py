@@ -142,10 +142,14 @@ def run(
         }
         if range_vars:
             occurrence["ranges"] = {
-                var: None if pd.isna(r[f"{var}_start"]) else [int(r[f"{var}_start"]), int(r[f"{var}_end"])]
+                var: None
+                if pd.isna(r[f"{var}_start"])
+                else [int(r[f"{var}_start"]), int(r[f"{var}_end"])]
                 for var in range_vars
             }
-        occurrences_by_profile_id.setdefault(r["matched_profile_id"], []).append(occurrence)
+        occurrences_by_profile_id.setdefault(r["matched_profile_id"], []).append(
+            occurrence
+        )
     matches = [
         {
             "profile_name": profiles[profile_id],

@@ -44,7 +44,9 @@ def clause_from_pairs(pattern: str, pairs: list[tuple[str, str]]) -> str:
             like_value = api.flink_engine.sql_literal(_glob_to_sql_like(value))
             define_lines.append(f"{var} AS {var}.name LIKE {like_value}")
         else:
-            define_lines.append(f"{var} AS {var}.name = {api.flink_engine.sql_literal(value)}")
+            define_lines.append(
+                f"{var} AS {var}.name = {api.flink_engine.sql_literal(value)}"
+            )
 
     return api.flink_engine.build_clause(pattern, define_lines)
 
@@ -186,7 +188,9 @@ def main(argv: list[str] | None = None) -> None:
     profiles = api.flink_engine.resolve_profiles(project_id)
     t_env = api.flink_engine.create_table_env()
     clause = clause_from_pairs(args.pattern, parse_define(args.define))
-    result = run_repeated(t_env, clause, args.repeat, project_id, profiles, quiet=args.quiet)
+    result = run_repeated(
+        t_env, clause, args.repeat, project_id, profiles, quiet=args.quiet
+    )
     print(json.dumps(result, indent=2, default=str))
 
 

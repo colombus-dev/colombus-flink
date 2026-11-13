@@ -19,7 +19,9 @@ async def lifespan(app: FastAPI):
     global flink_executor, t_env
     flink_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="flink")
     loop = asyncio.get_running_loop()
-    t_env = await loop.run_in_executor(flink_executor, api.flink_engine.create_table_env)
+    t_env = await loop.run_in_executor(
+        flink_executor, api.flink_engine.create_table_env
+    )
     yield
     flink_executor.shutdown(wait=False)
     flink_executor = None
@@ -76,8 +78,12 @@ def clause_from_groups(groups: list[PatternGroup]) -> tuple[str, list[str]]:
             raise ValueError("startsWith is only valid on the first group")
         if group.metaCharacters.endsWith and i != len(groups) - 1:
             raise ValueError("endsWith is only valid on the last group")
-        if (group.metaCharacters.startsWith or group.metaCharacters.endsWith) and group.multiplicity == "*":
-            raise ValueError("startsWith/endsWith cannot be combined with multiplicity '*'")
+        if (
+            group.metaCharacters.startsWith or group.metaCharacters.endsWith
+        ) and group.multiplicity == "*":
+            raise ValueError(
+                "startsWith/endsWith cannot be combined with multiplicity '*'"
+            )
 
         suffix = "" if group.multiplicity == "1" else group.multiplicity
         if not group.steps and suffix:
@@ -88,7 +94,8 @@ def clause_from_groups(groups: list[PatternGroup]) -> tuple[str, list[str]]:
             condition = "TRUE"
         else:
             condition = " OR ".join(
-                f"{var}.name = {api.flink_engine.sql_literal(step)}" for step in group.steps
+                f"{var}.name = {api.flink_engine.sql_literal(step)}"
+                for step in group.steps
             )
             if group.metaCharacters.negate:
                 condition = f"NOT ({condition})"
@@ -97,7 +104,9 @@ def clause_from_groups(groups: list[PatternGroup]) -> tuple[str, list[str]]:
         if group.multiplicity == "1":
             extra_conditions = [
                 meta_instruction_condition(var, mi)
-                for mi in (group.metaInstructions if group.metaInstructions is not None else [])
+                for mi in (
+                    group.metaInstructions if group.metaInstructions is not None else []
+                )
                 if mi.model_dump(exclude_none=True)
             ]
         if group.metaCharacters.startsWith:
