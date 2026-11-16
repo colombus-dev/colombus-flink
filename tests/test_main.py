@@ -64,7 +64,9 @@ def test_empty_steps_exactly_one_is_a_bare_wildcard():
 
 @pytest.mark.parametrize("multiplicity", ["*", "+"])
 def test_empty_steps_respects_requested_multiplicity_lazily(multiplicity):
-    clause, _ = api.main.clause_from_groups([make_group(steps=[], multiplicity=multiplicity)])
+    clause, _ = api.main.clause_from_groups(
+        [make_group(steps=[], multiplicity=multiplicity)]
+    )
     assert f"PATTERN (G0{multiplicity}?)" in clause
     assert "G0 AS (TRUE)" in clause
 
@@ -118,14 +120,23 @@ def test_starts_with_and_ends_with_on_single_group():
 def test_starts_with_rejects_multiplicity_star():
     with pytest.raises(ValueError, match="multiplicity"):
         api.main.clause_from_groups(
-            [make_group(multiplicity="*", metaCharacters=make_meta_characters(startsWith=True))]
+            [
+                make_group(
+                    multiplicity="*",
+                    metaCharacters=make_meta_characters(startsWith=True),
+                )
+            ]
         )
 
 
 def test_ends_with_rejects_multiplicity_star():
     with pytest.raises(ValueError, match="multiplicity"):
         api.main.clause_from_groups(
-            [make_group(multiplicity="*", metaCharacters=make_meta_characters(endsWith=True))]
+            [
+                make_group(
+                    multiplicity="*", metaCharacters=make_meta_characters(endsWith=True)
+                )
+            ]
         )
 
 
@@ -160,9 +171,7 @@ def test_meta_instruction_multiple_fields_are_anded():
 
 
 def test_meta_instruction_no_fields_is_ignored():
-    clause, _ = api.main.clause_from_groups(
-        [make_group(metaInstructions=[{}])]
-    )
+    clause, _ = api.main.clause_from_groups([make_group(metaInstructions=[{}])])
     assert "G0 AS (G0.name = 'Data Preparation')" in clause
 
 
@@ -175,11 +184,7 @@ def test_group_with_one_meta_instruction_entry():
 
 def test_group_with_multiple_meta_instruction_entries_are_anded():
     clause, _ = api.main.clause_from_groups(
-        [
-            make_group(
-                metaInstructions=[{"algoFamily": "toto"}, {"function": "titi"}]
-            )
-        ]
+        [make_group(metaInstructions=[{"algoFamily": "toto"}, {"function": "titi"}])]
     )
     assert "AND (ARRAY_CONTAINS(G0.`algofamily`, 'toto'))" in clause
     assert "AND (ARRAY_CONTAINS(G0.`function`, 'titi'))" in clause
@@ -196,7 +201,9 @@ def test_meta_instructions_left_out_of_define_for_quantified_group():
 
 
 def test_health(mocker):
-    mocker.patch.object(api.flink_engine, "create_table_env", return_value=mocker.MagicMock())
+    mocker.patch.object(
+        api.flink_engine, "create_table_env", return_value=mocker.MagicMock()
+    )
     with TestClient(api.main.app) as client:
         response = client.get("/health")
     assert response.status_code == 200
@@ -204,7 +211,9 @@ def test_health(mocker):
 
 
 def test_execute_success(mocker):
-    mocker.patch.object(api.flink_engine, "create_table_env", return_value=mocker.MagicMock())
+    mocker.patch.object(
+        api.flink_engine, "create_table_env", return_value=mocker.MagicMock()
+    )
     mocker.patch.object(api.flink_engine, "resolve_profiles", return_value={"p1": "n1"})
     mocker.patch.object(
         api.flink_engine,
@@ -224,7 +233,9 @@ def test_execute_success(mocker):
 
 
 def test_execute_empty_pattern_returns_400(mocker):
-    mocker.patch.object(api.flink_engine, "create_table_env", return_value=mocker.MagicMock())
+    mocker.patch.object(
+        api.flink_engine, "create_table_env", return_value=mocker.MagicMock()
+    )
 
     with TestClient(api.main.app) as client:
         response = client.post("/execute", json={"project_id": "proj-1", "pattern": []})
@@ -233,7 +244,9 @@ def test_execute_empty_pattern_returns_400(mocker):
 
 
 def test_execute_invalid_anchor_returns_400(mocker):
-    mocker.patch.object(api.flink_engine, "create_table_env", return_value=mocker.MagicMock())
+    mocker.patch.object(
+        api.flink_engine, "create_table_env", return_value=mocker.MagicMock()
+    )
 
     groups = [
         make_group(name="g0").model_dump(),

@@ -5,7 +5,9 @@ import scripts.query
 
 
 def test_parse_define_single_pair():
-    assert scripts.query.parse_define("A=Data Preparation") == [("A", "Data Preparation")]
+    assert scripts.query.parse_define("A=Data Preparation") == [
+        ("A", "Data Preparation")
+    ]
 
 
 def test_parse_define_multiple_pairs():
@@ -16,7 +18,9 @@ def test_parse_define_multiple_pairs():
 
 
 def test_parse_define_strips_whitespace():
-    assert scripts.query.parse_define(" A = Data Preparation , B = Model Deployment ") == [
+    assert scripts.query.parse_define(
+        " A = Data Preparation , B = Model Deployment "
+    ) == [
         ("A", "Data Preparation"),
         ("B", "Model Deployment"),
     ]

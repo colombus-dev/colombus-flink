@@ -33,7 +33,9 @@ def test_build_clause_assembles_pattern_and_define():
 
 
 def test_build_clause_adds_range_measures():
-    clause = api.flink_engine.build_clause("A B", ["A AS TRUE", "B AS TRUE"], ["A", "B"])
+    clause = api.flink_engine.build_clause(
+        "A B", ["A AS TRUE", "B AS TRUE"], ["A", "B"]
+    )
     assert "FIRST(A.`position`) AS A_start" in clause
     assert "LAST(A.`position`) AS A_end" in clause
     assert "FIRST(B.`position`) AS B_start" in clause
@@ -44,7 +46,9 @@ def test_build_sql_scopes_by_project_and_escapes_it():
     sql = api.flink_engine.build_sql("PATTERN (A)\nDEFINE A AS TRUE", "proj-1")
     assert "WHERE project_id = 'proj-1'" in sql
 
-    injected = api.flink_engine.build_sql("PATTERN (A)\nDEFINE A AS TRUE", "x' OR '1'='1")
+    injected = api.flink_engine.build_sql(
+        "PATTERN (A)\nDEFINE A AS TRUE", "x' OR '1'='1"
+    )
     assert "WHERE project_id = 'x'' OR ''1''=''1'" in injected
 
 
@@ -100,7 +104,9 @@ def test_run_groups_matches_by_profile_name(mocker):
     )
     profiles = {"p1": "notebook-1", "p2": "notebook-2"}
 
-    result = api.flink_engine.run(t_env, "PATTERN (A)\nDEFINE A AS TRUE", "proj-1", profiles)
+    result = api.flink_engine.run(
+        t_env, "PATTERN (A)\nDEFINE A AS TRUE", "proj-1", profiles
+    )
 
     assert result["match_occurrences"] == 3
     by_name = {m["profile_name"]: m["occurrences"] for m in result["matches"]}
