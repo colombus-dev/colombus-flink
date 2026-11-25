@@ -1,17 +1,24 @@
 import asyncio
+import logging
+import re
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from typing import Literal
+from typing import Annotated
 
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 from pyflink.table import TableEnvironment
 
 import api.flink_engine
 
+logger = logging.getLogger(__name__)
+
 # Keep all flink tasks on one thread to prevent planner state crashes.
 flink_executor: ThreadPoolExecutor | None = None
 t_env: TableEnvironment | None = None
+
+ALLOWED_PATTERN = re.compile(r"[\w\s!()|*+?{},]+")
+TERM = re.compile(r"(?P<negate>!?)(?P<name>[A-Za-z_]\w*)")
 
 
 @asynccontextmanager
@@ -30,101 +37,85 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan)
 
-
-class PatternMetaCharacters(BaseModel):
-    startsWith: bool
-    endsWith: bool
-    negate: bool
+Values = str | Annotated[list[str], Field(min_length=1)] | None
 
 
-class PatternMetaInstruction(BaseModel):
-    algoFamily: str | None = None
-    algoName: str | None = None
-    library: str | None = None
-    function: str | None = None
+class Filter(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
-
-class PatternGroup(BaseModel):
-    name: str
-    steps: list[str]
-    multiplicity: Literal["*", "+", "1"]
-    metaCharacters: PatternMetaCharacters
-    metaInstructions: list[PatternMetaInstruction] | None = None
+    step: Values = None
+    library: Values = None
+    function: Values = None
+    algorithm_family: Values = None
+    algorithm_name: Values = None
+    metric: Values = None
+    action: Values = None
 
 
 class ExecuteRequest(BaseModel):
-    project_id: str
-    pattern: list[PatternGroup]
+    filters: dict[str, Filter]
+    pattern: str
 
 
-def meta_instruction_condition(var: str, mi: PatternMetaInstruction) -> str:
-    checks = [
-        f"ARRAY_CONTAINS({var}.`{field.lower()}`, {api.flink_engine.sql_literal(value)})"
-        for field, value in mi.model_dump(exclude_none=True).items()
-    ]
-    return " AND ".join(checks)
+class Match(BaseModel):
+    id: int
+    name: str
+    occurrences: int
 
 
-def clause_from_groups(groups: list[PatternGroup]) -> tuple[str, list[str]]:
-    if not groups:
-        raise ValueError("pattern must have at least one group")
+def condition_from_filter(variable: str, definition: Filter) -> str:
+    conditions = []
+    for column, value in definition.model_dump(exclude_none=True).items():
+        values = [value] if isinstance(value, str) else value
+        literals = ", ".join(api.flink_engine.sql_literal(v) for v in values)
+        conditions.append(f"{variable}.`{column}` IN ({literals})")
+    return " AND ".join(conditions) if len(conditions) > 0 else "TRUE"
 
-    var_names = [f"G{i}" for i in range(len(groups))]
-    pattern_tokens = []
-    define_lines = []
 
-    for i, (var, group) in enumerate(zip(var_names, groups)):
-        if group.metaCharacters.startsWith and i != 0:
-            raise ValueError("startsWith is only valid on the first group")
-        if group.metaCharacters.endsWith and i != len(groups) - 1:
-            raise ValueError("endsWith is only valid on the last group")
-        if (
-            group.metaCharacters.startsWith or group.metaCharacters.endsWith
-        ) and group.multiplicity == "*":
-            raise ValueError(
-                "startsWith/endsWith cannot be combined with multiplicity '*'"
-            )
+def clause_from_pattern(
+    filters: dict[str, Filter], pattern: str
+) -> tuple[str, set[str]]:
+    pattern = pattern.strip()
+    starts = pattern.startswith("^")
+    ends = pattern.endswith("$")
+    body = pattern.removeprefix("^").removesuffix("$")
+    if ALLOWED_PATTERN.fullmatch(body) is None:
+        raise ValueError("pattern contains unsupported characters")
 
-        suffix = "" if group.multiplicity == "1" else group.multiplicity
-        if not group.steps and suffix:
-            suffix += "?"
-        pattern_tokens.append(f"{var}{suffix}")
+    define_lines: list[str] = []
 
-        if not group.steps:
-            condition = "TRUE"
-        else:
-            condition = " OR ".join(
-                f"{var}.name = {api.flink_engine.sql_literal(step)}"
-                for step in group.steps
-            )
-            if group.metaCharacters.negate:
-                condition = f"NOT ({condition})"
+    def define_variable(term: re.Match[str]) -> str:
+        filter_name = term["name"]
+        if filter_name not in filters:
+            raise ValueError(f"pattern uses undefined filter {filter_name!r}")
+        variable = f"T{len(define_lines)}"
+        condition = condition_from_filter(variable, filters[filter_name])
+        if term["negate"] == "!":
+            condition = f"NOT COALESCE(({condition}), FALSE)"
+        define_lines.append(f"{variable} AS {condition}")
+        return variable
 
-        extra_conditions = []
-        if group.multiplicity == "1":
-            extra_conditions = [
-                meta_instruction_condition(var, mi)
-                for mi in (
-                    group.metaInstructions if group.metaInstructions is not None else []
-                )
-                if mi.model_dump(exclude_none=True)
-            ]
-        if group.metaCharacters.startsWith:
-            extra_conditions.append(f"{var}.`position` = 0")
-        if group.metaCharacters.endsWith:
-            extra_conditions.append(f"{var}.`position` = {var}.max_position")
-
-        define_lines.append(
-            " AND ".join([f"({condition})"] + [f"({c})" for c in extra_conditions])
+    flink_pattern = TERM.sub(define_variable, body).strip()
+    if len(define_lines) == 0 or "!" in flink_pattern:
+        raise ValueError("pattern must contain at least one valid term")
+    if flink_pattern[-1] in "+*":
+        # Flink doesn't allow a greedy quantifier at the end of a pattern. Or else it can't know when to stop matching.
+        logger.warning(
+            f"detected a greedy quantifier at the end, which is unsupported, changed it to reluctant"
         )
-        define_lines[-1] = f"{var} AS {define_lines[-1]}"
+        flink_pattern += "?"
 
-    if pattern_tokens[-1][-1] in "+*":
-        pattern_tokens[-1] += "?"
+    anchors: set[str] = set()
+    if starts:
+        define_lines[0] += " AND T0.id = T0.first_id"
+        anchors.add("first")
+    if ends:
+        last_variable = f"T{len(define_lines) - 1}"
+        define_lines[-1] += f" AND {last_variable}.id = {last_variable}.last_id"
+        anchors.add("last")
 
-    pattern = " ".join(pattern_tokens)
-    clause = api.flink_engine.build_clause(pattern, define_lines, var_names)
-    return clause, var_names
+    clause = api.flink_engine.build_clause(flink_pattern, define_lines)
+    return clause, anchors
 
 
 @app.get("/health")
@@ -133,29 +124,20 @@ def health():
 
 
 @app.post("/execute")
-async def execute(request: ExecuteRequest):
+async def execute(request: ExecuteRequest) -> list[Match]:
     assert flink_executor is not None
     assert t_env is not None
     try:
-        clause, group_vars = clause_from_groups(request.pattern)
+        clause, anchors = clause_from_pattern(request.filters, request.pattern)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
     # Run tasks in background threads to keep the server responsive.
     loop = asyncio.get_running_loop()
-    profiles = await loop.run_in_executor(
-        None, api.flink_engine.resolve_profiles, request.project_id
+    rows = await loop.run_in_executor(
+        flink_executor, api.flink_engine.run, t_env, clause, anchors
     )
-    result = await loop.run_in_executor(
-        flink_executor,
-        api.flink_engine.run,
-        t_env,
-        clause,
-        request.project_id,
-        profiles,
-        group_vars,
-    )
-    if result.get("error") is not None:
-        raise HTTPException(status_code=500, detail="Flink query failed.")
-    result["group_vars"] = group_vars
-    return result
+    return [
+        Match(id=profile_id, name=profile_name, occurrences=count)
+        for profile_id, profile_name, count in rows
+    ]
