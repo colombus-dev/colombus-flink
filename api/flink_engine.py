@@ -30,6 +30,7 @@ def create_table_env() -> TableEnvironment:
     t_env.execute_sql(f"""
         CREATE TABLE meta_instruction (
             id BIGINT,
+            project_id BIGINT,
             profile_id BIGINT,
             step STRING,
             `library` STRING,
@@ -59,15 +60,13 @@ def build_clause(pattern: str, define_lines: list[str]) -> str:
     )
 
 
-def build_sql(clause: str, anchors: set[str]) -> str:
-    source = "meta_instruction"
-    if len(anchors) > 0:
-        columns = "*"
-        if "first" in anchors:
-            columns += ", MIN(id) OVER (PARTITION BY profile_id) AS first_id"
-        if "last" in anchors:
-            columns += ", MAX(id) OVER (PARTITION BY profile_id) AS last_id"
-        source = f"(SELECT {columns} FROM meta_instruction)"
+def build_sql(clause: str, project_id: int, anchors: set[str]) -> str:
+    columns = "*"
+    if "first" in anchors:
+        columns += ", MIN(id) OVER (PARTITION BY profile_id) AS first_id"
+    if "last" in anchors:
+        columns += ", MAX(id) OVER (PARTITION BY profile_id) AS last_id"
+    source = f"(SELECT {columns} FROM meta_instruction WHERE project_id = {project_id})"
     return f"""SELECT p.id, p.name, COUNT(*) AS occurrences
 FROM {source} MATCH_RECOGNIZE (
     PARTITION BY profile_id
@@ -80,7 +79,7 @@ ORDER BY p.id"""
 
 
 def run(
-    t_env: TableEnvironment, clause: str, anchors: set[str]
+    t_env: TableEnvironment, clause: str, project_id: int, anchors: set[str]
 ) -> list[tuple[int, str, int]]:
-    with t_env.execute_sql(build_sql(clause, anchors)).collect() as rows:
-        return [tuple(row) for row in rows]
+    df = t_env.sql_query(build_sql(clause, project_id, anchors)).to_pandas()
+    return [(int(i), n, int(c)) for i, n, c in df.itertuples(index=False)]

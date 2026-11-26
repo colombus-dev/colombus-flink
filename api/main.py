@@ -53,6 +53,7 @@ class Filter(BaseModel):
 
 
 class ExecuteRequest(BaseModel):
+    project_id: int
     filters: dict[str, Filter]
     pattern: str
 
@@ -68,7 +69,10 @@ def condition_from_filter(variable: str, definition: Filter) -> str:
     for column, value in definition.model_dump(exclude_none=True).items():
         values = [value] if isinstance(value, str) else value
         literals = ", ".join(api.flink_engine.sql_literal(v) for v in values)
-        conditions.append(f"{variable}.`{column}` IN ({literals})")
+        if len(values) == 1:
+            conditions.append(f"{variable}.`{column}` = {literals}")
+        else:
+            conditions.append(f"{variable}.`{column}` IN ({literals})")
     return " AND ".join(conditions) if len(conditions) > 0 else "TRUE"
 
 
@@ -135,7 +139,12 @@ async def execute(request: ExecuteRequest) -> list[Match]:
     # Run tasks in background threads to keep the server responsive.
     loop = asyncio.get_running_loop()
     rows = await loop.run_in_executor(
-        flink_executor, api.flink_engine.run, t_env, clause, anchors
+        flink_executor,
+        api.flink_engine.run,
+        t_env,
+        clause,
+        request.project_id,
+        anchors,
     )
     return [
         Match(id=profile_id, name=profile_name, occurrences=count)
