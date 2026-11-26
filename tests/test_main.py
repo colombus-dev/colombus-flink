@@ -5,205 +5,132 @@ import api.flink_engine
 import api.main
 
 
-def make_meta_characters(**overrides):
-    base = {"startsWith": False, "endsWith": False, "negate": False}
+def make_filters(**overrides):
+    base = {
+        "A": api.main.Filter(step="Data Preparation"),
+        "B": api.main.Filter(step="Data Modeling"),
+        "X": api.main.Filter(),
+    }
     base.update(overrides)
     return base
 
 
-def make_group(**overrides):
-    base = {
-        "name": "g0",
-        "steps": ["Data Preparation"],
-        "multiplicity": "1",
-        "metaCharacters": make_meta_characters(),
-    }
-    base.update(overrides)
-    return api.main.PatternGroup(**base)
-
-
-def test_single_literal_step():
-    clause, _ = api.main.clause_from_groups([make_group()])
-    assert "PATTERN (G0)" in clause
-    assert "G0 AS (G0.name = 'Data Preparation')" in clause
-
-
-def test_multiple_steps_or():
-    clause, _ = api.main.clause_from_groups(
-        [make_group(steps=["Data Preparation", "Data Modeling"])]
-    )
-    assert "G0.name = 'Data Preparation' OR G0.name = 'Data Modeling'" in clause
-
-
-@pytest.mark.parametrize("multiplicity,suffix", [("1", ""), ("+", "+?"), ("*", "*?")])
-def test_multiplicity_trailing_greedy_becomes_reluctant(multiplicity, suffix):
-    clause, _ = api.main.clause_from_groups([make_group(multiplicity=multiplicity)])
-    assert f"PATTERN (G0{suffix})" in clause
-
-
-@pytest.mark.parametrize("multiplicity,suffix", [("1", ""), ("+", "+"), ("*", "*")])
-def test_multiplicity_not_last_stays_greedy(multiplicity, suffix):
-    clause, _ = api.main.clause_from_groups(
-        [make_group(multiplicity=multiplicity), make_group(steps=["Data Modeling"])]
-    )
-    assert f"PATTERN (G0{suffix} G1)" in clause
-
-
-def test_negate():
-    clause, _ = api.main.clause_from_groups(
-        [make_group(metaCharacters=make_meta_characters(negate=True))]
-    )
-    assert "NOT (G0.name = 'Data Preparation')" in clause
-
-
-def test_empty_steps_exactly_one_is_a_bare_wildcard():
-    clause, _ = api.main.clause_from_groups([make_group(steps=[], multiplicity="1")])
-    assert "PATTERN (G0)" in clause
-    assert "G0 AS (TRUE)" in clause
-
-
-@pytest.mark.parametrize("multiplicity", ["*", "+"])
-def test_empty_steps_respects_requested_multiplicity_lazily(multiplicity):
-    clause, _ = api.main.clause_from_groups(
-        [make_group(steps=[], multiplicity=multiplicity)]
-    )
-    assert f"PATTERN (G0{multiplicity}?)" in clause
-    assert "G0 AS (TRUE)" in clause
-
-
-def test_starts_with_on_first_group():
-    clause, _ = api.main.clause_from_groups(
-        [make_group(metaCharacters=make_meta_characters(startsWith=True))]
-    )
-    assert "G0.`position` = 0" in clause
-
-
-def test_starts_with_on_non_first_group_raises():
-    groups = [
-        make_group(name="g0"),
-        make_group(name="g1", metaCharacters=make_meta_characters(startsWith=True)),
-    ]
-    with pytest.raises(ValueError, match="startsWith"):
-        api.main.clause_from_groups(groups)
-
-
-def test_ends_with_on_last_group():
-    groups = [
-        make_group(name="g0"),
-        make_group(name="g1", metaCharacters=make_meta_characters(endsWith=True)),
-    ]
-    clause, _ = api.main.clause_from_groups(groups)
-    assert "G1.`position` = G1.max_position" in clause
-
-
-def test_ends_with_on_non_last_group_raises():
-    groups = [
-        make_group(name="g0", metaCharacters=make_meta_characters(endsWith=True)),
-        make_group(name="g1"),
-    ]
-    with pytest.raises(ValueError, match="endsWith"):
-        api.main.clause_from_groups(groups)
-
-
-def test_starts_with_and_ends_with_on_single_group():
-    clause, _ = api.main.clause_from_groups(
-        [
-            make_group(
-                metaCharacters=make_meta_characters(startsWith=True, endsWith=True)
-            )
-        ]
-    )
-    assert "G0.`position` = 0" in clause
-    assert "G0.`position` = G0.max_position" in clause
-
-
-def test_starts_with_rejects_multiplicity_star():
-    with pytest.raises(ValueError, match="multiplicity"):
-        api.main.clause_from_groups(
-            [
-                make_group(
-                    multiplicity="*",
-                    metaCharacters=make_meta_characters(startsWith=True),
-                )
-            ]
-        )
-
-
-def test_ends_with_rejects_multiplicity_star():
-    with pytest.raises(ValueError, match="multiplicity"):
-        api.main.clause_from_groups(
-            [
-                make_group(
-                    multiplicity="*", metaCharacters=make_meta_characters(endsWith=True)
-                )
-            ]
-        )
-
-
-def test_step_name_with_quote_is_escaped_not_injected():
-    clause, _ = api.main.clause_from_groups([make_group(steps=["O'Brien"])])
-    assert "G0.name = 'O''Brien'" in clause
-
-
-def test_meta_instruction_value_with_quote_is_escaped():
-    mi = api.main.PatternMetaInstruction(algoFamily="to'to")
-    condition = api.main.meta_instruction_condition("G0", mi)
-    assert condition == "ARRAY_CONTAINS(G0.`algofamily`, 'to''to')"
-
-
-def test_empty_groups_raises():
-    with pytest.raises(ValueError, match="at least one group"):
-        api.main.clause_from_groups([])
-
-
-def test_meta_instruction_single_field():
-    mi = api.main.PatternMetaInstruction(algoFamily="toto")
-    condition = api.main.meta_instruction_condition("G0", mi)
-    assert condition == "ARRAY_CONTAINS(G0.`algofamily`, 'toto')"
-
-
-def test_meta_instruction_multiple_fields_are_anded():
-    mi = api.main.PatternMetaInstruction(algoFamily="toto", function="titi")
-    condition = api.main.meta_instruction_condition("G0", mi)
-    assert "ARRAY_CONTAINS(G0.`algofamily`, 'toto')" in condition
-    assert "ARRAY_CONTAINS(G0.`function`, 'titi')" in condition
-    assert " AND " in condition
-
-
-def test_meta_instruction_no_fields_is_ignored():
-    clause, _ = api.main.clause_from_groups([make_group(metaInstructions=[{}])])
-    assert "G0 AS (G0.name = 'Data Preparation')" in clause
-
-
-def test_group_with_one_meta_instruction_entry():
-    clause, _ = api.main.clause_from_groups(
-        [make_group(metaInstructions=[{"algoFamily": "toto"}])]
-    )
-    assert "AND (ARRAY_CONTAINS(G0.`algofamily`, 'toto'))" in clause
-
-
-def test_group_with_multiple_meta_instruction_entries_are_anded():
-    clause, _ = api.main.clause_from_groups(
-        [make_group(metaInstructions=[{"algoFamily": "toto"}, {"function": "titi"}])]
-    )
-    assert "AND (ARRAY_CONTAINS(G0.`algofamily`, 'toto'))" in clause
-    assert "AND (ARRAY_CONTAINS(G0.`function`, 'titi'))" in clause
-
-
-def test_meta_instructions_left_out_of_define_for_quantified_group():
-    clause, _ = api.main.clause_from_groups(
-        [
-            make_group(multiplicity="+", metaInstructions=[{"algoFamily": "toto"}]),
-            make_group(steps=["Data Modeling"]),
-        ]
-    )
-    assert "ARRAY_CONTAINS" not in clause
-
-
-def test_health(mocker):
+def patch_table_env(mocker):
     mocker.patch.object(
         api.flink_engine, "create_table_env", return_value=mocker.MagicMock()
     )
+
+
+def test_condition_single_value_uses_equality():
+    condition = api.main.condition_from_filter("T0", api.main.Filter(step="a"))
+    assert condition == "T0.`step` = 'a'"
+
+
+def test_condition_single_item_list_uses_equality():
+    condition = api.main.condition_from_filter("T0", api.main.Filter(step=["a"]))
+    assert condition == "T0.`step` = 'a'"
+
+
+def test_condition_several_values_use_in():
+    condition = api.main.condition_from_filter("T0", api.main.Filter(step=["a", "b"]))
+    assert condition == "T0.`step` IN ('a', 'b')"
+
+
+def test_condition_columns_are_anded():
+    condition = api.main.condition_from_filter(
+        "T0", api.main.Filter(library="sklearn", function="fit")
+    )
+    assert condition == "T0.`library` = 'sklearn' AND T0.`function` = 'fit'"
+
+
+def test_condition_empty_filter_matches_any_row():
+    assert api.main.condition_from_filter("T0", api.main.Filter()) == "TRUE"
+
+
+def test_condition_escapes_single_quotes():
+    condition = api.main.condition_from_filter("T0", api.main.Filter(step="O'Toto"))
+    assert condition == "T0.`step` = 'O''Toto'"
+
+
+def test_adjacent_terms():
+    clause, anchors = api.main.clause_from_pattern(make_filters(), "A B")
+    assert "PATTERN (T0 T1)" in clause
+    assert "T0 AS T0.`step` = 'Data Preparation'" in clause
+    assert "T1 AS T1.`step` = 'Data Modeling'" in clause
+    assert anchors == set()
+
+
+def test_each_occurrence_of_a_filter_gets_its_own_variable():
+    clause, _ = api.main.clause_from_pattern(make_filters(), "A B A")
+    assert "PATTERN (T0 T1 T2)" in clause
+    assert "T2 AS T2.`step` = 'Data Preparation'" in clause
+
+
+def test_wildcard_filter_is_true():
+    clause, _ = api.main.clause_from_pattern(make_filters(), "A X*? B")
+    assert "PATTERN (T0 T1*? T2)" in clause
+    assert "T1 AS TRUE" in clause
+
+
+def test_negate():
+    clause, _ = api.main.clause_from_pattern(make_filters(), "A !B")
+    assert "T1 AS NOT COALESCE((T1.`step` = 'Data Modeling'), FALSE)" in clause
+
+
+@pytest.mark.parametrize("quantifier", ["{3}", "{2,4}", "+", "*"])
+def test_quantifiers_are_passed_through(quantifier):
+    clause, _ = api.main.clause_from_pattern(make_filters(), f"A{quantifier} B")
+    assert f"PATTERN (T0{quantifier} T1)" in clause
+
+
+@pytest.mark.parametrize("quantifier", ["+", "*"])
+def test_trailing_greedy_quantifier_becomes_reluctant(quantifier):
+    clause, _ = api.main.clause_from_pattern(make_filters(), f"A B{quantifier}")
+    assert f"PATTERN (T0 T1{quantifier}?)" in clause
+
+
+def test_trailing_exact_quantifier_is_unchanged():
+    clause, _ = api.main.clause_from_pattern(make_filters(), "A B{2}")
+    assert "PATTERN (T0 T1{2})" in clause
+
+
+def test_starts_with_anchors_the_first_term():
+    clause, anchors = api.main.clause_from_pattern(make_filters(), "^A B")
+    assert "AND T0.id = T0.first_id" in clause
+    assert "last_id" not in clause
+    assert anchors == {"first"}
+
+
+def test_ends_with_anchors_the_last_term():
+    clause, anchors = api.main.clause_from_pattern(make_filters(), "A B$")
+    assert "AND T1.id = T1.last_id" in clause
+    assert "first_id" not in clause
+    assert anchors == {"last"}
+
+
+def test_both_anchors():
+    clause, anchors = api.main.clause_from_pattern(make_filters(), "^A X*? B$")
+    assert "T0.id = T0.first_id" in clause
+    assert "T2.id = T2.last_id" in clause
+    assert anchors == {"first", "last"}
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    ["", "   ", "A Z", "A; DROP TABLE x", "A ^B", "A$ B", "A !", "^", "$", "!"],
+)
+def test_invalid_patterns_are_rejected(pattern):
+    with pytest.raises(ValueError):
+        api.main.clause_from_pattern(make_filters(), pattern)
+
+
+def test_filter_rejects_empty_lists():
+    with pytest.raises(ValueError):
+        api.main.Filter(step=[])
+
+
+def test_health(mocker):
+    patch_table_env(mocker)
     with TestClient(api.main.app) as client:
         response = client.get("/health")
     assert response.status_code == 200
@@ -211,53 +138,65 @@ def test_health(mocker):
 
 
 def test_execute_success(mocker):
-    mocker.patch.object(
-        api.flink_engine, "create_table_env", return_value=mocker.MagicMock()
-    )
-    mocker.patch.object(api.flink_engine, "resolve_profiles", return_value={"p1": "n1"})
-    mocker.patch.object(
-        api.flink_engine,
-        "run",
-        return_value={"matches": [], "match_occurrences": 0, "elapsed_ms": 1.0},
-    )
+    patch_table_env(mocker)
+    run = mocker.patch.object(api.flink_engine, "run", return_value=[(1, "n1", 3)])
 
     with TestClient(api.main.app) as client:
         response = client.post(
             "/execute",
-            json={"project_id": "proj-1", "pattern": [make_group().model_dump()]},
+            json={
+                "project_id": 4,
+                "filters": {"A": {"step": "Data Preparation"}},
+                "pattern": "^A",
+            },
         )
 
     assert response.status_code == 200
-    assert response.json()["match_occurrences"] == 0
-    assert response.json()["group_vars"] == ["G0"]
+    assert response.json() == [{"id": 1, "name": "n1", "occurrences": 3}]
+    assert run.call_args.args[2] == 4
+    assert run.call_args.args[3] == {"first"}
 
 
-def test_execute_empty_pattern_returns_400(mocker):
-    mocker.patch.object(
-        api.flink_engine, "create_table_env", return_value=mocker.MagicMock()
-    )
-
-    with TestClient(api.main.app) as client:
-        response = client.post("/execute", json={"project_id": "proj-1", "pattern": []})
-
-    assert response.status_code == 400
-
-
-def test_execute_invalid_anchor_returns_400(mocker):
-    mocker.patch.object(
-        api.flink_engine, "create_table_env", return_value=mocker.MagicMock()
-    )
-
-    groups = [
-        make_group(name="g0").model_dump(),
-        make_group(
-            name="g1", metaCharacters=make_meta_characters(startsWith=True)
-        ).model_dump(),
-    ]
+def test_execute_no_match_returns_empty_list(mocker):
+    patch_table_env(mocker)
+    mocker.patch.object(api.flink_engine, "run", return_value=[])
 
     with TestClient(api.main.app) as client:
         response = client.post(
-            "/execute", json={"project_id": "proj-1", "pattern": groups}
+            "/execute",
+            json={"project_id": 1, "filters": {"A": {"step": "x"}}, "pattern": "A"},
+        )
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+@pytest.mark.parametrize("pattern", ["", "A B", "A; DROP", "A ^B"])
+def test_execute_invalid_pattern_returns_400(mocker, pattern):
+    patch_table_env(mocker)
+
+    with TestClient(api.main.app) as client:
+        response = client.post(
+            "/execute",
+            json={"project_id": 1, "filters": {"A": {"step": "x"}}, "pattern": pattern},
         )
 
     assert response.status_code == 400
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"filters": {"A": {"step": "x"}}, "pattern": "A"},
+        {"project_id": 1, "filters": {"A": {"foo": "x"}}, "pattern": "A"},
+        {"project_id": 1, "filters": {"A": {"step": []}}, "pattern": "A"},
+        {"project_id": 1, "pattern": "A"},
+    ],
+)
+def test_execute_invalid_payload_returns_422(mocker, payload):
+    patch_table_env(mocker)
+
+    with TestClient(api.main.app) as client:
+        response = client.post("/execute", json=payload)
+
+    assert response.status_code == 422
