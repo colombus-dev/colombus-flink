@@ -26,7 +26,7 @@ def jdbc_options(table: str) -> str:
 
 def create_table_env() -> TableEnvironment:
     t_env = TableEnvironment.create(EnvironmentSettings.in_batch_mode())
-    t_env.get_config().set("table.exec.resource.default-parallelism", "1")
+    t_env.get_config().set("table.exec.resource.default-parallelism", "4")
     t_env.execute_sql(f"""
         CREATE TABLE meta_instruction (
             id BIGINT,
