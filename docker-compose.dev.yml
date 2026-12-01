@@ -1,26 +1,5 @@
 services:
 
-  pyflink:
-    build:
-      context: .
-      dockerfile: Dockerfile.pyflink
-    container_name: pyflink-runner
-    command: ["sleep", "infinity"]
-    environment:
-      POSTGRES_HOST: ${POSTGRES_HOST}
-      POSTGRES_PORT: ${POSTGRES_PORT}
-      POSTGRES_DB:   ${POSTGRES_DB}
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASS: ${POSTGRES_PASS}
-      #JAVA_TOOL_OPTIONS: >-
-      #  -XX:+FlightRecorder
-      #  -XX:StartFlightRecording=filename=/opt/colombus-flink/scripts/flight-recorder-profile.jfr,dumponexit=true,settings=profile
-    volumes:
-      - ./scripts:/opt/colombus-flink/scripts
-      - ../../data/notebooks.manifest.json:/opt/data.manifest.json:ro
-    networks:
-      - colombus-dev_network
-
   flink_gateway:
     build:
       context: .
