@@ -122,6 +122,14 @@ def clause_from_pattern(
     return clause, anchors
 
 
+def validation_detail(error: Exception) -> str | None:
+    marker = "org.apache.flink.table.api.ValidationException: "
+    text = str(error)
+    if marker not in text:
+        return None
+    return text.split(marker, 1)[1].splitlines()[0]
+
+
 @app.get("/health")
 def health():
     return "ok"
@@ -138,14 +146,20 @@ async def execute(request: ExecuteRequest) -> list[Match]:
 
     # Run tasks in background threads to keep the server responsive.
     loop = asyncio.get_running_loop()
-    rows = await loop.run_in_executor(
-        flink_executor,
-        api.flink_engine.run,
-        t_env,
-        clause,
-        request.project_id,
-        anchors,
-    )
+    try:
+        rows = await loop.run_in_executor(
+            flink_executor,
+            api.flink_engine.run,
+            t_env,
+            clause,
+            request.project_id,
+            anchors,
+        )
+    except Exception as e:
+        detail = validation_detail(e)
+        if detail is None:
+            raise
+        raise HTTPException(status_code=400, detail=detail)
     return [
         Match(id=profile_id, name=profile_name, occurrences=count)
         for profile_id, profile_name, count in rows

@@ -184,6 +184,30 @@ def test_execute_invalid_pattern_returns_400(mocker, pattern):
     assert response.status_code == 400
 
 
+def test_execute_flink_validation_error_returns_400(mocker):
+    patch_table_env(mocker)
+    mocker.patch.object(
+        api.flink_engine,
+        "run",
+        side_effect=Exception(
+            "An error occurred.\n"
+            "org.apache.flink.table.api.ValidationException: "
+            "Optional pattern cannot be preceded by greedy pattern.\n\tat ..."
+        ),
+    )
+
+    with TestClient(api.main.app) as client:
+        response = client.post(
+            "/execute",
+            json={"project_id": 1, "filters": {"A": {"step": "x"}}, "pattern": "A"},
+        )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == (
+        "Optional pattern cannot be preceded by greedy pattern."
+    )
+
+
 @pytest.mark.parametrize(
     "payload",
     [
