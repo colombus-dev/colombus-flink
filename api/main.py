@@ -122,12 +122,14 @@ def clause_from_pattern(
     return clause, anchors
 
 
+FLINK_PLAN_ERROR = re.compile(
+    r"org\.apache\.flink\.table\.api\.(?:ValidationException|TableException): (.+)"
+)
+
+
 def validation_detail(error: Exception) -> str | None:
-    marker = "org.apache.flink.table.api.ValidationException: "
-    text = str(error)
-    if marker not in text:
-        return None
-    return text.split(marker, 1)[1].splitlines()[0]
+    found = FLINK_PLAN_ERROR.search(str(error))
+    return None if found is None else found.group(1)
 
 
 @app.get("/health")

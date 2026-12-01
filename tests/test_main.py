@@ -184,14 +184,15 @@ def test_execute_invalid_pattern_returns_400(mocker, pattern):
     assert response.status_code == 400
 
 
-def test_execute_flink_validation_error_returns_400(mocker):
+@pytest.mark.parametrize("error_class", ["ValidationException", "TableException"])
+def test_execute_flink_plan_error_returns_400(mocker, error_class):
     patch_table_env(mocker)
     mocker.patch.object(
         api.flink_engine,
         "run",
         side_effect=Exception(
             "An error occurred.\n"
-            "org.apache.flink.table.api.ValidationException: "
+            f"org.apache.flink.table.api.{error_class}: "
             "Optional pattern cannot be preceded by greedy pattern.\n\tat ..."
         ),
     )
