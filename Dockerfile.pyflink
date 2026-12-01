@@ -3,7 +3,7 @@ FROM flink:2.2.1-java17 AS flink
 FROM ghcr.io/astral-sh/uv:python3.11-bookworm
 
 LABEL version="0.1"
-LABEL description="This is the image used to run colombus-flink's scripts and gateway."
+LABEL description="This is the image used to run the colombus-flink gateway."
 
 ENV FLINK_HOME=/opt/flink
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv
@@ -29,7 +29,6 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-install-project
 
 COPY api/ ./api/
-COPY scripts/ ./scripts/
 
 # Flink JDBC connector (core + postgres dialect) + Postgres driver
 RUN curl -fSL https://repo1.maven.org/maven2/org/apache/flink/flink-connector-jdbc-core/4.1.0-2.2/flink-connector-jdbc-core-4.1.0-2.2.jar \

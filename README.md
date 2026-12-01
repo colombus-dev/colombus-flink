@@ -1,6 +1,6 @@
 # Colombus Flink
 
-Flink gateway API and benchmark scripts for Colombus pattern matching, against a shared database.
+Flink gateway API for Colombus pattern matching, against a shared database.
 
 ## Develop
 
