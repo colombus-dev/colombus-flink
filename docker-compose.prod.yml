@@ -1,10 +1,11 @@
 services:
   flink_gateway:
-    image: ghcr.io/colombus-dev/colombus-flink-gateway:latest
+    image: ghcr.io/colombus-dev/colombus-flink-gateway:${FLINK_TAG:-latest}
     restart: unless-stopped
     labels:
       wud.watch: "true"
       wud.watch.digest: "true"
+      wud.trigger.exclude: "${FLINK_TAG:+docker.auto}"
     environment:
       POSTGRES_HOST: ${POSTGRES_HOST}
       POSTGRES_PORT: ${POSTGRES_PORT}
