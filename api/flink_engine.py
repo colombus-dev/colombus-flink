@@ -38,7 +38,8 @@ def create_table_env() -> TableEnvironment:
             algorithm_family STRING,
             algorithm_name STRING,
             metric STRING,
-            `action` STRING,
+            data_action STRING,
+            composite_action STRING,
             event_time AS TO_TIMESTAMP_LTZ(id * 1000, 3),
             WATERMARK FOR event_time AS event_time
         ) WITH ({jdbc_options("meta_instruction")}, 'scan.fetch-size' = '10000')

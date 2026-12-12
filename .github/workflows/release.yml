@@ -35,7 +35,6 @@ jobs:
         with:
           images: ${{ env.IMAGE_PREFIX }}/colombus-flink-gateway
           tags: |
-            type=raw,value=latest
             type=sha,prefix=,format=short
             type=semver,pattern={{version}}
 

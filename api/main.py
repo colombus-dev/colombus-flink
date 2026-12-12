@@ -49,7 +49,8 @@ class Filter(BaseModel):
     algorithm_family: Values = None
     algorithm_name: Values = None
     metric: Values = None
-    action: Values = None
+    data_action: Values = None
+    composite_action: Values = None
 
 
 class ExecuteRequest(BaseModel):
