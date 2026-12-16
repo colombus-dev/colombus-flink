@@ -139,7 +139,7 @@ def test_health(mocker):
 
 def test_execute_success(mocker):
     patch_table_env(mocker)
-    run = mocker.patch.object(api.flink_engine, "run", return_value=[(1, "n1", 3)])
+    run = mocker.patch.object(api.flink_engine, "run", return_value=[(1, "n1")])
 
     with TestClient(api.main.app) as client:
         response = client.post(
@@ -152,7 +152,7 @@ def test_execute_success(mocker):
         )
 
     assert response.status_code == 200
-    assert response.json() == [{"id": 1, "name": "n1", "occurrences": 3}]
+    assert response.json() == [{"id": 1, "name": "n1"}]
     assert run.call_args.args[2] == 4
     assert run.call_args.args[3] == {"first"}
 

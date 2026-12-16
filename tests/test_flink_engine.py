@@ -75,12 +75,12 @@ def test_build_sql_window_columns_are_computed_after_the_project_filter():
 
 
 def test_run_returns_plain_python_rows(mocker):
-    t_env = make_t_env(mocker, [(1, "n1", 3), (2, "n2", 1)])
+    t_env = make_t_env(mocker, [(1, "n1"), (2, "n2")])
 
     rows = api.flink_engine.run(t_env, "CLAUSE", 1, set())
 
-    assert rows == [(1, "n1", 3), (2, "n2", 1)]
-    assert all(type(row[0]) is int and type(row[2]) is int for row in rows)
+    assert rows == [(1, "n1"), (2, "n2")]
+    assert all(type(row[0]) is int for row in rows)
 
 
 def test_run_sends_the_built_query_to_flink(mocker):

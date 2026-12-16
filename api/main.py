@@ -62,7 +62,6 @@ class ExecuteRequest(BaseModel):
 class Match(BaseModel):
     id: int
     name: str
-    occurrences: int
 
 
 def condition_from_filter(variable: str, definition: Filter) -> str:
@@ -164,6 +163,5 @@ async def execute(request: ExecuteRequest) -> list[Match]:
             raise
         raise HTTPException(status_code=400, detail=detail)
     return [
-        Match(id=profile_id, name=profile_name, occurrences=count)
-        for profile_id, profile_name, count in rows
+        Match(id=profile_id, name=profile_name) for profile_id, profile_name in rows
     ]

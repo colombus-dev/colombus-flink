@@ -68,7 +68,7 @@ def build_sql(clause: str, project_id: int, anchors: set[str]) -> str:
     if "last" in anchors:
         columns += ", MAX(id) OVER (PARTITION BY profile_id) AS last_id"
     source = f"(SELECT {columns} FROM meta_instruction WHERE project_id = {project_id})"
-    return f"""SELECT p.id, p.name, COUNT(*) AS occurrences
+    return f"""SELECT p.id, p.name
 FROM {source} MATCH_RECOGNIZE (
     PARTITION BY profile_id
     ORDER BY event_time
@@ -81,6 +81,6 @@ ORDER BY p.id"""
 
 def run(
     t_env: TableEnvironment, clause: str, project_id: int, anchors: set[str]
-) -> list[tuple[int, str, int]]:
+) -> list[tuple[int, str]]:
     df = t_env.sql_query(build_sql(clause, project_id, anchors)).to_pandas()
-    return [(int(i), n, int(c)) for i, n, c in df.itertuples(index=False)]
+    return [(int(i), n) for i, n in df.itertuples(index=False)]
