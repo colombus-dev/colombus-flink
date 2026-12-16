@@ -224,7 +224,7 @@ def measure(
     return {
         "median_ms": round(statistics.median(timings), 1),
         "p95_ms": round(timings[min(len(timings) - 1, int(len(timings) * 0.95))], 1),
-        "matches": sum(row["occurrences"] for row in result),
+        "matches": len(result),
     }
 
 
