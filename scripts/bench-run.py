@@ -133,8 +133,8 @@ def build_sequence(
 
 def connect() -> psycopg.Connection:
     return psycopg.connect(
-        host=os.environ["POSTGRES_HOST"],
-        port=os.environ["POSTGRES_PORT"],
+        host=os.environ.get("BENCH_POSTGRES_HOST", "localhost"),
+        port=os.environ.get("BENCH_POSTGRES_PORT", "5433"),
         dbname=os.environ["POSTGRES_DB"],
         user=os.environ["POSTGRES_USER"],
         password=os.environ["POSTGRES_PASS"],
